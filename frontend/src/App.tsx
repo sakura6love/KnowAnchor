@@ -12,6 +12,7 @@ import { api, type Course, type State, type Entry, type ConnState } from './lib/
 import { save, flush, list } from './lib/offlineQueue'
 import { isNative, getServerBase } from './lib/platform'
 import './style.css'
+import './mobile.css'
 
 const MODE_TEXT: Record<string, string> = {
   REMOTE_READY: '远程待调用', REMOTE_AI: '远程在线', REMOTE_ERROR: '调用异常·已降级', LOCAL_FALLBACK: '本地模式',

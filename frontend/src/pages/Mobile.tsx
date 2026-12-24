@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Mic, Square, Bookmark, FileAudio, Keyboard, Plus, FileText, AlertTriangle, RefreshCw, Trash2,
   Activity, ChevronRight, ChevronDown, ChevronUp, UploadCloud, Wifi, WifiOff, Languages, BookOpen,
-  Loader, Camera as CameraIcon, Library, UserRound, Check,
+  Loader, Camera as CameraIcon, Library, UserRound, Check, Sparkles, FolderPlus, CalendarDays,
+  Layers3, NotebookText, Search, ShieldCheck, CloudOff,
 } from 'lucide-react'
 import { Capacitor } from '@capacitor/core'
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera'
@@ -129,7 +130,7 @@ function LiveCard({ row, onOpen, onDelete, deleting }: { row: Entry; onOpen: (id
       : liveError
         ? <div className="mlctranslabel muted">英译暂不可用：{liveError}</div>
         : live ? <div className="mlctranslabel muted">译文生成中或暂无译文</div> : null}
-    <div className="mlcanchor">
+    <div className={'mlcanchor anchor-' + status}>
       <div className="mlcanchortop">
         <i className={'mdot ' + status} />
         <b>{status === 'confirmed' ? (hit?.concept || result?.relation || '教材锚点') : status === 'pending' ? '待核实教材原话' : '未找到对应教材原文'}</b>
@@ -381,12 +382,13 @@ function ClassTab(props: Props & { onOpenRead: (id: string) => void; onSettings:
   const recentContext = [...liveFeed].reverse().find((entry) => (entry.kind === 'text' || entry.kind === 'audio') && entry.text && Date.now() - entry.time < 180_000)
   return <div className="mtab mclass">
     <header className="mtabhead">
-      <div className="mheadtitle"><small>知锚 · 实时课堂</small><b>{name}</b></div>
+      <div className="mheadtitle"><small><Sparkles />知锚 · 智能课堂</small><b>{name}</b></div>
       <button className={'mstatuschip ' + (online && !paused ? 'is-online' : '')} onClick={statusClick} title={online ? (paused ? '暂停同步，点击恢复' : '点击暂停同步') : '点击到「我的」检查连接'}>
         {online && !paused ? <Wifi /> : <WifiOff />}<span>{connLabel}</span>
       </button>
     </header>
     <section className="mrecstage">
+      <div className="mrecmeta"><span><Sparkles />当前课堂</span><span>{recording ? '实时整理中' : 'AI 随堂整理'}</span></div>
       <div className="mrectop">
         <output className="mtimer" aria-label="录音时长">{fmtDuration(seconds)}</output>
         <div className="mrecstate">
@@ -403,11 +405,11 @@ function ClassTab(props: Props & { onOpenRead: (id: string) => void; onSettings:
     </section>
     {error && <div className="mrecnote error" role="alert">{error}</div>}
     <div className="mrecbar">
-      <button className="mact" onClick={() => void send('question', '没听懂 · 待回顾', undefined, undefined, recentContext?.id).then(() => toast(recentContext ? '已记到「回看」，会带上刚才那句原话' : '已记到「回看」；这次没有可关联的课堂原话')).catch((e: Error) => setError(e.message))}><Bookmark /><span>没听懂</span></button>
+      <button className="mact mact-no" onClick={() => void send('question', '没听懂 · 待回顾', undefined, undefined, recentContext?.id).then(() => toast(recentContext ? '已记到「回看」，会带上刚才那句原话' : '已记到「回看」；这次没有可关联的课堂原话')).catch((e: Error) => setError(e.message))}><Bookmark /><span>没听懂</span></button>
       <button className={'mrecbtn' + (recording ? ' stop' : '')} disabled={phase === 'starting' || phase === 'stopping'} onClick={toggleRecord} aria-label={recording ? '停止录音' : '开始录音'}>
         {phase === 'starting' || phase === 'stopping' ? <Loader className="mspin" /> : recording ? <Square /> : <Mic />}
       </button>
-      <button className="mact" onClick={() => void shot()}><CameraIcon /><span>拍板书</span></button>
+      <button className="mact mact-photo" onClick={() => void shot()}><CameraIcon /><span>拍板书</span></button>
     </div>
     <div className="mchips">
       <label className={'mchip' + (importing ? ' isbusy' : '')}><FileAudio />{importing ? '正在导入…' : '导入音频'}<input hidden type="file" accept="audio/*" disabled={importing} onChange={(e) => {
@@ -424,7 +426,7 @@ function ClassTab(props: Props & { onOpenRead: (id: string) => void; onSettings:
     {showManual && <div className="manualrow"><Keyboard /><input value={manual} placeholder="输入课堂原话…" aria-label="手动输入课堂原话" maxLength={2000} onChange={(e) => setManual(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void submitManual() }} /><button disabled={!manual.trim()} onClick={() => { void submitManual() }}>提交</button></div>}
     {shots.length > 0 && <div className="mgallery">{shots.map((s, i) => <figure key={i}><img src={s.url} alt="板书" /><figcaption className={s.status === '待补传' ? 'bad' : ''}>{s.status}</figcaption></figure>)}</div>}
     <div className="mlivehead">
-      <div><span>课堂流</span><small>{liveFeed.length ? '最近 ' + liveFeed.length + ' 条' : ''}</small></div>
+      <div><span className="mlivetitle"><Sparkles />课堂流</span><small>{liveFeed.length ? '最近 ' + liveFeed.length + ' 条' : ''}</small></div>
       <small>{online && !paused ? '中文原话 · 英译 · 教材锚点' : '离线照常记录，联网后自动补传'}</small>
     </div>
     <div className="mlivefeed" ref={feedRef} onScroll={(e) => {
@@ -499,36 +501,52 @@ function DocsTab(props: Props & { onRead: (id: string) => void }) {
   const pageToEvent = (page: string) => props.state.events.find((e) => e.result?.candidates.some((c) => String(c.page) === page))
   const activeSessions = sessions.filter((s) => s.status === 'active')
   const graphSource = graph?.source === 'llm_extracted' ? '模型抽取' : '共现统计（尚未核实）'
+  const roleStats = [
+    { key: 'textbook', label: '教材', icon: BookOpen, tone: 'mint' },
+    { key: 'slides', label: '课件', icon: Layers3, tone: 'blue' },
+    { key: 'handout', label: '讲义', icon: NotebookText, tone: 'violet' },
+    { key: 'glossary', label: '词表', icon: Languages, tone: 'amber' },
+  ] as const
   return <div className="mtab">
-    <header className="mpagehead"><small>教材与课次</small><h1>资料</h1></header>
+    <header className="mpagehead">
+      <div className="mpageheadtext"><small><Library />课程知识中心</small><h1>资料</h1><p>整理教材与课件，让知识彼此相连</p></div>
+      <div className="mheadart mheadart-docs" aria-hidden="true"><Library /></div>
+    </header>
+    <section className="mstats" aria-label="当前课程资料概览">
+      {roleStats.map(({ key, label, icon: Icon, tone }) => <div className={'mstat tone-' + tone} key={key}>
+        <span className="mstaticon"><Icon /></span>
+        <b>{docs.filter((d) => d.doc_role === key).length}</b>
+        <small>{label}</small>
+      </div>)}
+    </section>
     {error && <div className="merror" role="alert"><AlertTriangle /><span>{error}</span><button onClick={() => void reload(true)}>重试</button></div>}
     <section className="mcard">
-      <h3>新建课程</h3>
+      <h3><span className="mh3ico mint"><FolderPlus /></span>创建新课程</h3>
       <div className="mformrow">
         <input value={newName} placeholder="课程名称" aria-label="课程名称" maxLength={60} onChange={(e) => setNewName(e.target.value)} />
         <label className="mfilebtn"><UploadCloud />{courseFile ? '更换 PDF' : '选择 PDF'}<input hidden type="file" accept="application/pdf" onChange={(e) => { const f = e.target.files?.[0]; if (f) { if (f.size > 30_000_000) { toast('请选择 30 MB 以内的 PDF'); e.target.value = ''; return } setCourseFile(f); if (!newName) setNewName(f.name.replace(/\.pdf$/i, '')) } }} /></label>
       </div>
       {courseFile && <p className="mfilename">{courseFile.name}</p>}
-      <button className="mprimary" disabled={busy === 'course' || !courseFile || !newName.trim()} onClick={() => void createCourse()}>{busy === 'course' ? '正在导入…' : '创建并导入'}</button>
+      <button className="mprimary" disabled={busy === 'course' || !courseFile || !newName.trim()} onClick={() => void createCourse()}>{busy === 'course' ? '正在导入…' : <><span>创建并导入</span><ChevronRight /></>}</button>
     </section>
     <section className="mcard">
-      <h3>添加资料到当前课程</h3>
+      <h3><span className="mh3ico mint"><UploadCloud /></span>添加资料到当前课程</h3>
       <div className="roleseg">{Object.entries({ textbook: '教材', slides: '课件', handout: '讲义', glossary: '词表' }).map(([k, l]) => <button key={k} className={role === k ? 'active' : ''} aria-pressed={role === k} onClick={() => setRole(k)}>{l}</button>)}</div>
       <label className={'mdrop' + (busy === 'upload' ? ' isbusy' : '')}><UploadCloud /><b>{busy === 'upload' ? '正在解析…' : '选择或拖入资料'}</b><small>PDF / PPTX / DOCX / MD / TXT / CSV · ≤ 50 MB</small><input hidden disabled={!!busy} type="file" accept=".pdf,.pptx,.docx,.md,.txt,.csv" onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = '' }} /></label>
       {job && <div className="mjob"><div className="mjobtop"><span>{job.stage || '解析'} · {job.progress_pct}%</span><small>{job.status === 'failed' ? (job.error || '失败') : '请稍候'}</small></div><div className="track"><i style={{ width: job.progress_pct + '%' }} /></div></div>}
-      <div className="doclist">{docs.map((d) => <div className="docrow" key={d.id}><FileText /><div><b>{d.filename}</b><small>{d.page_count} 页 · {d.file_type}{d.is_scanned ? ' · 可能是扫描件' : ''}</small></div>{d.is_scanned ? <AlertTriangle className="warnicon" /> : null}</div>)}{!docs.length && !loading && <small className="muted">还没有资料，先上传教材吧。</small>}</div>
+      <div className="doclist">{docs.map((d) => <div className="docrow" key={d.id}><span className="mdocico"><FileText /></span><div><b>{d.filename}</b><small>{d.page_count} 页 · {d.file_type}{d.is_scanned ? ' · 可能是扫描件' : ''}</small></div>{d.is_scanned ? <AlertTriangle className="warnicon" /> : null}</div>)}{!docs.length && !loading && <p className="memptytip">还没有资料，上传第一份教材开始构建知识库。</p>}</div>
     </section>
     <section className="mcard">
-      <h3>课次</h3>
+      <h3><span className="mh3ico blue"><CalendarDays /></span>课次</h3>
       <div className="msessionlist">
-        {sessions.map((s) => <div className="msession" key={s.id}><span>{s.title}</span><small>{s.status === 'active' ? '进行中' : '已结束'}</small>{s.status === 'active' && <button className="mghostbtn" disabled={busy === 'session'} onClick={() => void stopSession(s.id)}>结束</button>}</div>)}
+        {sessions.map((s) => <div className="msession" key={s.id}><i className={'msessiondot ' + s.status} /><span>{s.title}</span><small className={'msessionstate ' + s.status}>{s.status === 'active' ? '进行中' : '已结束'}</small>{s.status === 'active' && <button className="mghostbtn" disabled={busy === 'session'} onClick={() => void stopSession(s.id)}>结束</button>}</div>)}
         {!sessions.length && <small className="muted">暂无课次。</small>}
       </div>
       <button className="mghostbtn" disabled={busy === 'session'} onClick={() => void newSession()}><Plus />新建课次</button>
       {activeSessions.length > 1 && <p className="mhint">有 {activeSessions.length} 个课次同时在进行，可在桌面端整理。</p>}
     </section>
     <section className="mcard">
-      <h3>概念脉络 <span className="msofttag">{graphSource}</span></h3>
+      <h3><span className="mh3ico violet"><Sparkles /></span>概念脉络 <span className="msofttag">{graphSource}</span></h3>
       {loading ? <p className="muted">正在加载…</p> : !graph?.nodes.length ? <p className="muted">解析教材后会在这里整理概念关系。</p> : graph.nodes.slice(0, 20).map((n) => {
         const open = expanded === String(n.id)
         const target = n.page_or_slide ? pageToEvent(n.page_or_slide) : undefined
@@ -614,6 +632,7 @@ function ReadTab(props: Props & { focus: string; focusNonce: number }) {
   const [cmpError, setCmpError] = useState('')
   const [deleting, setDeleting] = useState('')
   const [timelineFilter, setTimelineFilter] = useState<'all' | 'confirmed' | 'pending' | 'marked'>('all')
+  const [query, setQuery] = useState('')
   const [confusions, setConfusions] = useState<ConfusionRow[]>([])
   useEffect(() => {
     let live = true
@@ -627,10 +646,18 @@ function ReadTab(props: Props & { focus: string; focusNonce: number }) {
   const result = row?.result
   const hit = result?.candidates?.[cand] || result?.candidates?.[0]
   const live = result?.live
+  const keyword = query.trim().toLowerCase()
   const rows = [...state.events].reverse().filter((e) => {
     if (timelineFilter === 'all') return true
     if (timelineFilter === 'marked') return e.kind === 'question' || e.kind === 'mark'
     return e.result?.status === timelineFilter
+  }).filter((e) => {
+    if (!keyword) return true
+    const snap = snapshotBy.get(e.id)
+    const text = [
+      e.text, e.kind === 'photo' ? '板书照片' : '', snap?.text, e.result?.candidates?.[0]?.concept, e.result?.candidates?.[0]?.chapter,
+    ].filter(Boolean).join(' ').toLowerCase()
+    return text.includes(keyword)
   })
   async function openCompare() {
     if (!row || cmpBusy) return
@@ -649,12 +676,20 @@ function ReadTab(props: Props & { focus: string; focusNonce: number }) {
       await refresh().catch(() => { /* 全局连接状态会提示刷新失败 */ })
       toast(res.reverted?.length ? '已删除；' + res.reverted.length + ' 条依赖它的回填已退回待核实' : '已删除这条记录')
     } catch (e) { toast('删除失败：' + errText(e)) }
-    finally { setDeleting('') }
+  finally { setDeleting('') }
   }
   return <div className="mtab">
-    <header className="mpagehead"><small>课堂回看</small><h1>回看</h1></header>
+    <header className="mpagehead">
+      <div className="mpageheadtext"><small><BookOpen />课堂回看</small><h1>回看</h1><p>每一次记录，都成为知识</p></div>
+      <div className="mheadart mheadart-read" aria-hidden="true"><BookOpen /></div>
+    </header>
     <div className="subtabs" role="tablist" aria-label="回看内容">{[['timeline', '时间轴'], ['text', '教材原文'], ['evidence', '证据与对照']].map(([k, l]) => <button key={k} role="tab" aria-selected={sub === k} className={sub === k ? 'active' : ''} onClick={() => setSub(k as typeof sub)}>{l}</button>)}</div>
     {sub === 'timeline' && <>
+      <div className="msearch">
+        <Search />
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索课堂原话或知识点" aria-label="搜索课堂记录" inputMode="search" />
+        {query && <button type="button" className="msearchclear" aria-label="清除搜索" onClick={() => setQuery('')}>×</button>}
+      </div>
       <div className="mfilter" role="group" aria-label="筛选课堂记录">{[['all', '全部'], ['confirmed', '已确认'], ['pending', '待确认'], ['marked', '没听懂']].map(([k, l]) => <button key={k} className={timelineFilter === k ? 'active' : ''} onClick={() => setTimelineFilter(k as typeof timelineFilter)}>{l}</button>)}</div>
       <div className="mfeed">{rows.length ? rows.map((e) => {
         const isQuestion = e.kind === 'question' || e.kind === 'mark'
@@ -664,7 +699,7 @@ function ReadTab(props: Props & { focus: string; focusNonce: number }) {
           <div><span>{isQuestion ? questionText : e.kind === 'photo' ? '板书照片' : (e.text || '（无文字）')}</span><small>{clock(e.time)} · {isQuestion ? '没听懂' : e.kind === 'photo' ? '照片' : e.result ? labels[e.result.status] : '处理中'}</small></div>
           <ChevronRight />
         </button>
-      }) : <Empty title="还没有记录">{timelineFilter === 'all' ? '上课时点麦克风开始听记，记录会出现在这里。' : '这个筛选下暂时没有记录。'}</Empty>}</div>
+      }) : <Empty title={keyword ? '没有找到匹配记录' : '还没有记录'}>{keyword ? '换个关键词，或清除搜索看看全部记录。' : timelineFilter === 'all' ? '上课时点麦克风开始听记，记录会出现在这里。' : '这个筛选下暂时没有记录。'}</Empty>}</div>
     </>}
     {sub === 'text' && (!row ? <Empty title="还没有课堂记录">先去「上课」开始第一节课吧。</Empty>
       : <div className="mcard mreadcard">
@@ -721,7 +756,9 @@ function SettingsTab(props: Props) {
   const [diag, setDiag] = useState<string[]>([])
   const [version, setVersion] = useState('')
   const [busy, setBusy] = useState('')
-  useEffect(() => { void CapApp.getInfo().then((i) => setVersion(i.version + ' (' + i.build + ')')).catch(() => setVersion('—')) }, [])
+  const [deviceOpen, setDeviceOpen] = useState(props.conn !== 'online')
+  useEffect(() => { void CapApp.getInfo().then((i) => setVersion(i.version + ' (' + i.build + ')')).catch(() => setVersion(native ? '—' : '网页版')) }, [])
+  useEffect(() => { if (props.conn !== 'online') setDeviceOpen(true) }, [props.conn])
   async function refreshQueues() {
     try { setQueue(await listDrafts() as Draft[]); setLivePending(await pendingCount()); setLiveFailed(await listFailedLive()) } catch { /* ignore */ }
   }
@@ -773,20 +810,33 @@ function SettingsTab(props: Props) {
   const total = queue.length + livePending + liveFailed.length
   const conn = props.paused ? '同步已暂停' : props.conn === 'online' ? '当前连接正常' : props.conn === 'checking' ? '正在检测连接…' : props.conn === 'unconfigured' ? '还没有设置电脑端地址' : '当前无法连接电脑端'
   return <div className="mtab">
-    <header className="mpagehead"><small>连接、离线与诊断</small><h1>我的</h1></header>
+    <header className="mpagehead">
+      <div className="mpageheadtext"><small><UserRound />我的学习空间</small><h1>我的</h1><p>连接设备，管理离线内容与学习记录</p></div>
+    </header>
+    <section className="mprofile">
+      <div className="mavatar" aria-hidden="true"><UserRound /></div>
+      <div className="mprofiletext"><small>知锚学习者</small><b>让每一次听懂，都有迹可循</b></div>
+      <span className={'mprofilebadge ' + (props.online ? 'on' : '')}><i />{props.online ? '在线' : '离线'}</span>
+    </section>
     <section className={'mcard mconn ' + (props.online ? 'ok' : '')}>
       <div className="mconnrow"><span className={'mconndot ' + (props.online ? 'ok' : '')} /><div><b>{conn}</b>{props.conn === 'offline' && <small>离线也能继续录音与输入，内容先保存在本机；恢复后自动补传。</small>}</div></div>
     </section>
-    <section className="mcard">
-      <h3>电脑端地址</h3>
-      <p className="mhint">手机与电脑连接同一个 Wi-Fi 后，填写电脑的局域网地址与端口。</p>
-      <input className="mserver" value={server} placeholder="例如 http://10.236.14.177:8765" aria-label="服务器地址" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={(e) => { setServer(e.target.value); setTest('') }} />
-      <div className="mbtnrow"><button className="mprimary" disabled={!!busy} onClick={() => void saveOnly()}>{busy === 'save' ? '保存中…' : '保存'}</button><button className="mghostbtn" disabled={!!busy} onClick={() => void testConn()}>{busy === 'test' ? '检测中…' : '测试连接'}</button></div>
-      {testMsg && <p className={'mtestmsg ' + (testMsg.includes('正常') ? 'ok' : testMsg.includes('暂未') || testMsg.includes('连不上') || testMsg.includes('地址') ? 'bad' : '')} role="status">{testMsg}</p>}
-      {native && props.conn === 'unconfigured' && <p className="mhint">首次使用请先填写地址并保存；若手机系统询问本地网络权限，请允许。</p>}
+    <section className="mcard mdevice">
+      <button type="button" className="mdevicesummary" aria-expanded={deviceOpen} onClick={() => setDeviceOpen((v) => !v)}>
+        <span className="mh3ico blue"><Wifi /></span>
+        <span className="mdevicetext"><b>设备管理</b><small>{server || (native ? '尚未设置电脑端地址' : '当前网页所在地址')}</small></span>
+        <ChevronDown className={deviceOpen ? 'rot' : ''} />
+      </button>
+      {deviceOpen && <div className="mdevicebody">
+        <p className="mhint">手机与电脑连接同一个 Wi-Fi 后，填写电脑的局域网地址与端口。</p>
+        <input className="mserver" value={server} placeholder="例如 http://10.236.14.177:8765" aria-label="服务器地址" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={(e) => { setServer(e.target.value); setTest('') }} />
+        <div className="mbtnrow"><button className="mprimary" disabled={!!busy} onClick={() => void saveOnly()}>{busy === 'save' ? '保存中…' : '保存'}</button><button className="mghostbtn" disabled={!!busy} onClick={() => void testConn()}>{busy === 'test' ? '检测中…' : '测试连接'}</button></div>
+        {testMsg && <p className={'mtestmsg ' + (testMsg.includes('正常') ? 'ok' : testMsg.includes('暂未') || testMsg.includes('连不上') || testMsg.includes('地址') ? 'bad' : '')} role="status">{testMsg}</p>}
+        {native && props.conn === 'unconfigured' && <p className="mhint">首次使用请先填写地址并保存；若手机系统询问本地网络权限，请允许。</p>}
+      </div>}
     </section>
     <section className="mcard">
-      <h3>离线内容 <span className="msofttag">{total} 条</span></h3>
+      <h3><span className="mh3ico amber"><CloudOff /></span>离线内容 <span className="msofttag">{total} 条</span></h3>
       <p className="mhint">{total ? '以下内容还在本机，尚未全部送达。' : '没有待传内容，当前内容都已同步。'}</p>
       {total > 0 && <div className="mqueuelist">
         {queue.map((d) => <div className="mqueue" key={d.id}><span>{d.kind === 'photo' ? '板书照片' : d.kind === 'audio' ? '课堂录音' : d.text.slice(0, 22)}</span><small>{new Date(d.time).toLocaleTimeString('zh-CN', { hour12: false })}</small><button className="miconbtn" aria-label="删除这条待传内容" onClick={() => void discardOld(d.id).then(refreshQueues)}><Trash2 /></button></div>)}
@@ -796,12 +846,12 @@ function SettingsTab(props: Props) {
       {total > 0 && <button className="mghostbtn" disabled={!!busy} onClick={() => void retry()}><RefreshCw className={busy === 'retry' ? 'mspin' : ''} />{busy === 'retry' ? '正在补传…' : '立即补传'}</button>}
     </section>
     <section className="mcard">
-      <h3>高级诊断</h3>
+      <h3><span className="mh3ico violet"><Activity /></span>高级诊断</h3>
       <details className="madvanced"><summary>查看技术信息</summary>
         <button className="mghostbtn" onClick={() => void runDiag()}><Activity />开始诊断</button>
         {diag.map((line, i) => <p key={i} className={line.startsWith('✓') ? 'okline' : line.startsWith('✗') ? 'badline' : 'muted'}>{line}</p>)}
       </details>
     </section>
-    <section className="mcard mabout"><h3>关于</h3><p>知锚 KnowAnchor · 版本 {version || '—'}</p><p className="mhint">课堂听记先保留原话，再对照教材原文与证据。无法核实的内容会明确标为“待确认”或“暂无对应”，不会当作已确认知识。</p></section>
+    <section className="mcard mabout"><h3><span className="mh3ico mint"><ShieldCheck /></span>关于</h3><p>知锚 KnowAnchor · 版本 {version || '—'}</p><p className="mhint">课堂听记先保留原话，再对照教材原文与证据。无法核实的内容会明确标为“待确认”或“暂无对应”，不会当作已确认知识。</p></section>
   </div>
 }
