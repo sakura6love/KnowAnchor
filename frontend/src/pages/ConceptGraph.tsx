@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { GitBranch, X, Crosshair } from 'lucide-react'
+import { X, Crosshair, AlertTriangle, RefreshCw } from 'lucide-react'
 import { type Props, getGraph, type GraphPayload, type GraphNode } from '../lib/api'
 import { Empty } from '../components/UI'
 
@@ -19,16 +19,27 @@ function nodeStatus(n: GraphNode) {
 
 export function ConceptGraph({ cid, open }: Props & { open: (id: number, page?: number) => void }) {
   const [graph, set] = useState<GraphPayload | null>(null)
+  const [error, setError] = useState('')
+  const [attempt, retry] = useState(0)
   const [selected, pick] = useState<GraphNode | null>(null)
   const [view, setView] = useState({ x: 0, y: 0, k: 1 })
   const drag = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null)
 
   useEffect(() => {
     set(null)
-    getGraph(cid).then(set).catch(() => set({ nodes: [], edges: [], source: 'cooccurrence_fallback' }))
-  }, [cid])
+    setError('')
+    pick(null)
+    getGraph(cid).then((data) => { set(data); setError('') }).catch((e: Error) => {
+      set({ nodes: [], edges: [], source: 'cooccurrence_fallback' })
+      setError(e?.message || '概念脉络加载失败')
+    })
+  }, [cid, attempt])
 
   if (!graph) return <main className="page"><h1>概念脉络</h1><p>加载中…</p></main>
+  if (error) {
+    return <main className="page"><small>CONCEPT GRAPH</small><h1>概念脉络</h1>
+      <div className="merror" role="alert"><AlertTriangle /><span>概念脉络加载失败：{error}</span><button onClick={() => retry(attempt + 1)}><RefreshCw />重试</button></div></main>
+  }
   const nodes = graph.nodes
   if (!nodes.length) {
     return <main className="page"><small>CONCEPT GRAPH</small><h1>概念脉络</h1>
@@ -39,14 +50,15 @@ export function ConceptGraph({ cid, open }: Props & { open: (id: number, page?: 
   nodes.forEach((n, i) => pos.set(n.id, { x: (i % cols) * 190 + 110, y: Math.floor(i / cols) * 118 + 80 }))
   const W = cols * 190 + 120, H = Math.ceil(nodes.length / cols) * 118 + 110
   const byId = new Map(nodes.map((n) => [n.id, n]))
-  const sourceLabel = graph.source === 'llm_extracted' ? 'LLM 抽取' : '共现/层级回退'
+  const isFallback = graph.source !== 'llm_extracted'
 
   return (
     <div className="graphpage">
       <header className="graphhead">
         <div><small>CONCEPT GRAPH　/　{cid}</small><h1>概念脉络</h1></div>
-        <span className="graphsource">{sourceLabel}</span>
+        <span className="graphsource">{isFallback ? '共现统计 · 待核实' : '模型抽取'}</span>
       </header>
+      {isFallback && <div className="graphwarn" role="note"><AlertTriangle />当前关系由术语共现与标题顺序自动生成，仅作复习线索；“前置/易混”不代表已经由教材或模型核实。</div>}
       <div className="graphcanvas"
         onWheel={(e) => { const k = Math.min(2.4, Math.max(0.5, view.k * (e.deltaY < 0 ? 1.1 : 0.9))); setView({ ...view, k }) }}
         onPointerDown={(e) => { drag.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y } }}
@@ -102,4 +114,3 @@ export function ConceptGraph({ cid, open }: Props & { open: (id: number, page?: 
     </div>
   )
 }
-void GitBranch

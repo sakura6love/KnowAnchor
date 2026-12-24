@@ -17,6 +17,54 @@ from .schemas import Event, Alias, Result, LiveChunk, LiveText
 MEDIA_EXT={"image/png":"png","image/jpeg":"jpg","image/webp":"webp",
            "audio/webm":"webm","audio/mp4":"m4a","audio/ogg":"ogg","audio/wav":"wav","audio/mpeg":"mp3"}
 
+CONFUSION_CONTEXT_WINDOW_MS = 180_000
+
+
+def _confusion_snapshot(conn, cid: int, event: Event) -> dict:
+    """把“没听懂”落到最近一条已有对齐结果的课堂原话上，而不是只保存一个孤立按钮。
+
+    疑问是学习线索，不是知识证据：这里只复制当时已经产生的候选与状态快照，
+    不重新判定、不把待确认候选项升级成原文。找不到合格上下文就保留原始疑问文本。
+    """
+    raw = (event.text or "").strip()
+    context = None
+    source = ""
+    stored_rows = [json.loads(r[0]) for r in conn.execute(
+        "SELECT payload FROM events WHERE course=?", (cid,)).fetchall()]
+    if event.context_event_id:
+        linked = next((r for r in stored_rows if r.get("id") == event.context_event_id), None)
+        if linked and linked.get("kind") in ("text", "audio") and linked.get("result"):
+            delta = event.time - int(linked.get("time") or 0)
+            if 0 <= delta <= CONFUSION_CONTEXT_WINDOW_MS:
+                context, source = linked, "explicit"
+    if context is None:
+        eligible = [r for r in stored_rows
+                    if r.get("id") != event.id
+                    and r.get("kind") in ("text", "audio")
+                    and r.get("result")
+                    and r.get("session") == event.session
+                    and 0 <= event.time - int(r.get("time") or 0) <= CONFUSION_CONTEXT_WINDOW_MS]
+        if eligible:
+            context, source = max(eligible, key=lambda r: int(r.get("time") or 0)), "same_session"
+    generic = raw in ("", "没听懂", "没听懂 · 待回顾") or raw.startswith("没听懂 · ")
+    text = (context.get("text") or "") if context else ""
+    if not context:
+        # 兼容旧桌面端发送的“没听懂 · <原话>”。
+        stripped = raw.split("·", 1)[1].strip() if "·" in raw else ""
+        text = stripped if generic and stripped and stripped != "待回顾" else ("" if generic else raw)
+    result = (context.get("result") or {}) if context else {}
+    status = result.get("status")
+    return dict(
+        text=text,
+        question=raw,
+        candidates=(result.get("candidates") or [])[:2] if status in ("confirmed", "pending") else [],
+        mode=result.get("mode"),
+        status=status,
+        context_event_id=(context or {}).get("id", ""),
+        context_time=(context or {}).get("time"),
+        context_source=source,
+    )
+
 def create(conn,name,raw):
     from .core.retriever import prepare
     book=pdf_parser.parse(raw)
@@ -181,8 +229,8 @@ def receive(cid:int,payload:str=Form(),file:UploadFile|None=None):
                 raise
             except Exception as exc:
                 raise HTTPException(502,"语音转写失败，请稍后重试") from exc
-            if not event.text:
-                raise HTTPException(422,"音频未识别到有效文字")
+            if not event.text or live_service.transcript_noise(event.text):
+                raise HTTPException(422,"音频未识别到有效课堂内容")
         if event.kind=="text" and not event.text:
             raise HTTPException(422,"请输入课堂原话")
     except HTTPException:
@@ -211,9 +259,7 @@ def receive(cid:int,payload:str=Form(),file:UploadFile|None=None):
         # 疑问诊所：没听懂 / 疑问 / mark 事件生成快照
         if event.kind=="mark" or event.is_confused or (event.kind=="question" and "没听懂" in (event.text or "")):
             sid=ensure_session(conn,cid)
-            snapshot=dict(text=event.text,
-                          candidates=((item.get("result") or {}).get("candidates") or [])[:2],
-                          mode=(item.get("result") or {}).get("mode"))
+            snapshot=_confusion_snapshot(conn,cid,event)
             conn.execute(
                 "INSERT INTO confusion_items(course_id,session_id,utterance_id,created_at,context_snapshot_json,"
                 "board_media,audio_media) VALUES(?,?,?,CURRENT_TIMESTAMP,?,?,?)",
@@ -221,6 +267,51 @@ def receive(cid:int,payload:str=Form(),file:UploadFile|None=None):
                  item.get("media") if event.kind=="photo" else "",
                  item.get("media") if event.kind=="audio" else ""))
     return item
+
+@app.delete("/api/{cid}/events/{eid}")
+def remove_event(cid:int,eid:str):
+    """删除一条课堂记录：同步撤销它触发的后文回填、疑问快照、术语命中计数与专属媒体。"""
+    media=""
+    reverted=[]
+    with db.database() as conn:
+        row=conn.execute("SELECT payload FROM events WHERE course=? AND id=?",(cid,eid)).fetchone()
+        if not row:
+            raise HTTPException(404,"记录不存在或已删除")
+        item=json.loads(row[0])
+        media=item.get("media") or ""
+        result=item.get("result") or {}
+        candidates=result.get("candidates") or []
+        hit=candidates[0] if candidates else {}
+        for aid in hit.get("alias_ids") or []:
+            conn.execute("UPDATE aliases SET hit_count=MAX(hit_count-1,0) WHERE id=? AND course=?",(aid,cid))
+        # 被它回填成“已确认”的旧记录退回原判定，不能让已删内容继续当证据。
+        for old_id,payload in conn.execute("SELECT id,payload FROM events WHERE course=?",(cid,)).fetchall():
+            if old_id==eid:
+                continue
+            old=json.loads(payload)
+            old_result=old.get("result") or {}
+            if old_result.get("backfill")==eid and old.get("original"):
+                old["result"]=old["original"]
+                old.pop("original",None)
+                old["revision"]=max(1,int(old.get("revision") or 1)-1)
+                conn.execute("UPDATE events SET payload=? WHERE course=? AND id=?",
+                             (json.dumps(old,ensure_ascii=False),cid,old_id))
+                conn.execute("UPDATE confusion_items SET resolved_by_backfill=0 WHERE course_id=? AND utterance_id=?",(cid,old_id))
+                reverted.append(old_id)
+        conn.execute("DELETE FROM confusion_items WHERE course_id=? AND utterance_id=?",(cid,eid))
+        conn.execute("DELETE FROM events WHERE course=? AND id=?",(cid,eid))
+    if media:
+        key=media.rsplit("/",1)[-1]
+        with db.database() as conn:
+            still=conn.execute("SELECT 1 FROM confusion_items WHERE board_media=? OR audio_media=? LIMIT 1",(media,media)).fetchone()
+        # 只删除 events 自己生成、位于数据目录内的媒体文件；共享引用存在时保留。
+        import re as _re
+        if not still and _re.fullmatch(r"[a-f0-9]{32}\.(png|jpg|webp|webm|m4a|ogg|wav|mp3)",key):
+            try:
+                (config.DATA/key).unlink(missing_ok=True)
+            except OSError:
+                pass
+    return {"deleted":eid,"reverted":reverted}
 
 @app.get("/api/media/{key}")
 def media(key:str):

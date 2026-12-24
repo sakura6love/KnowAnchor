@@ -26,12 +26,14 @@ export function Reader({
   cid,
   hit,
   focus,
+  initialPage,
   tree,
   collapse,
 }: {
   cid: number
   hit?: Hit
   focus: string
+  initialPage?: number
   tree: State['tree']
   collapse: () => void
 }) {
@@ -102,6 +104,9 @@ export function Reader({
   useEffect(() => {
     if (hit) go(hit.page)
   }, [focus, hit?.page])
+  useEffect(() => {
+    if (initialPage && initialPage > 0) go(initialPage)
+  }, [initialPage])
   useEffect(() => {
     if (ready !== page) return
     if (mark.current)
@@ -211,7 +216,7 @@ export function Reader({
           }}
         >
           <canvas ref={canvas} />
-          {hit?.page === page && (
+          {hit?.page === page && Array.isArray(hit?.bbox) && hit.bbox.length === 4 && (
             <mark
               key={focus}
               ref={mark}

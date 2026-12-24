@@ -9,6 +9,8 @@ class Event(BaseModel):
     time: int = Field(ge=0, le=9999999999999)
     session: str = Field(default="default",max_length=80)
     is_confused: bool = False
+    # 客户端在“没听懂”时指向刚才那条课堂原话；服务端会校验它确实存在、同课程、在时间窗内。
+    context_event_id: str = Field(default="", max_length=64)
 
 class Alias(BaseModel):
     phrase: str = Field(min_length=2,max_length=64)

@@ -78,7 +78,7 @@ function Badge({ row }: { row: Entry }) {
   )
 }
 export function Workbench(props: Props & { demo: string[] }) {
-  const { state, cid, queue, busy, send, demo } = props
+  const { state, cid, queue, busy, send, demo, page: targetPage } = props
   const [selected, select] = useState(''),
     [filter, choose] = useState('全部'),
     [search, find] = useState(''),
@@ -95,6 +95,7 @@ export function Workbench(props: Props & { demo: string[] }) {
     [cmpBusy, setCmpBusy] = useState(false)
   const grid = useRef<HTMLDivElement>(null),
     scroll = useRef<HTMLDivElement>(null)
+  const rowRef = useRef<string | undefined>(undefined)
   const rows: Entry[] = [
     ...state.events,
     ...queue.filter(
@@ -112,7 +113,9 @@ export function Workbench(props: Props & { demo: string[] }) {
         .includes(search.toLowerCase()),
   )
   const row = visible.find((item) => item.id === selected) || visible.at(-1)
+  rowRef.current = row?.id
   const position = row ? visible.indexOf(row) : -1
+  const recentContext = [...rows].reverse().find((item) => (item.kind === 'text' || item.kind === 'audio') && item.text)
   const result = row?.result,
     hit = result?.candidates[index] || result?.candidates[0]
   const audio = rows.filter((item) => item.kind === 'audio' && item.media)
@@ -161,15 +164,33 @@ export function Workbench(props: Props & { demo: string[] }) {
   }
   async function openCompare(target?: Entry) {
     if (!target) return
+    setCompare(null)
     setCmpBusy(true)
     try {
-      setCompare(await compareSentence(cid, { utterance_id: target.id, text: target.text }))
+      const result = await compareSentence(cid, { utterance_id: target.id, text: target.text })
+      if (rowRef.current === target.id) setCompare(result)
     } catch (error) {
       props.toast(String(error))
     } finally {
       setCmpBusy(false)
     }
   }
+  useEffect(() => {
+    setCompare(null)
+  }, [row?.id])
+  // 从概念图谱/疑问诊所跳转过来时，先选中命中的课堂记录与候选，再把教材翻到目标页。
+  useEffect(() => {
+    if (!targetPage || targetPage < 1) return
+    for (const entry of state.events) {
+      const pos = entry.result?.candidates?.findIndex((c) => String(c.page) === String(targetPage)) ?? -1
+      if (pos >= 0) {
+        select(entry.id)
+        pick(pos)
+        locate((value) => value + 1)
+        break
+      }
+    }
+  }, [targetPage, cid, state.events])
   return (
     <main ref={grid} className={'desk ' + (closed ? 'closed' : '')}>
       <section className="flow">
@@ -180,7 +201,7 @@ export function Workbench(props: Props & { demo: string[] }) {
           <button
             className="end"
             title="没听懂"
-            onClick={() => send('question', '没听懂 · 待回顾')}
+            onClick={() => send('question', '没听懂 · 待回顾', undefined, undefined, recentContext?.id)}
           >
             <Bookmark />
           </button>
@@ -343,6 +364,7 @@ export function Workbench(props: Props & { demo: string[] }) {
         cid={cid}
         tree={state.tree}
         hit={hit}
+        initialPage={targetPage}
         focus={row?.id + ':' + index + ':' + focus}
         collapse={() => hide(!closed)}
       />
@@ -363,7 +385,7 @@ export function Workbench(props: Props & { demo: string[] }) {
                 {(() => {
                   const label = concept(row)
                   const status = row.result?.status
-                  const candidate = row.result?.candidates?.[0]?.concept
+                  const candidate = hit?.concept || row.result?.candidates?.[0]?.concept
                   if (label) return <h1>{label}</h1>
                   if (status === 'pending' || status === 'unmatched') {
                     return (
@@ -422,6 +444,7 @@ export function Workbench(props: Props & { demo: string[] }) {
                         '没听懂 · ' + row.text.slice(0, 90),
                         undefined,
                         row.time + 1,
+                        row.id,
                       )
                     }
                   >

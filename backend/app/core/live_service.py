@@ -1,5 +1,6 @@
 """课堂实时分块服务：ASR 串行闸门 → 检索 → 单次 LLM（译文+对齐）→ 短事务入库/回填。"""
 import json
+import re
 import threading
 
 from .. import db
@@ -10,6 +11,36 @@ from .dynamic_aligner import align, revise
 # 同一进程内 SenseVoice 并发上限为 1：后续分块排队等待，避免把免费额度/限流打爆。
 _ASR_GATE = threading.BoundedSemaphore(1)
 MAX_CHUNK_BYTES = 4_000_000
+
+# ASR 在静音、噪声或极短停顿上偶尔输出“No. 18.”“H。”“18。”“Mのそに。”等幻听。
+# 这里只拦截能明确判定为噪声的短碎片；正常短答（对/好/OK/No 等）保留，
+# 较长文本一律放行，不用黑名单误删真实课堂内容。
+_KANA = re.compile(r"[\u3040-\u30ff]")
+_NUMERIC = re.compile(r"(?:(?:no|number)\.?\s*)?\d+[.。、]?", re.IGNORECASE)
+_SHORT_OK = {
+    "对", "好", "是", "不", "嗯", "哦", "啊", "呢", "行", "请", "会", "有", "没",
+    "是的", "好的", "对的", "不是", "没有", "可以", "老师", "谢谢", "然后", "所以", "但是", "为什么",
+    "怎么", "什么", "哪个", "哪里", "这个", "那个", "一个", "一下", "等等", "请问", "明白", "理解",
+    "ok", "okay", "yes", "no", "hi", "hello", "bye", "why", "what", "how", "who", "when", "where",
+    "which", "and", "but", "so", "or", "if", "then", "because", "for", "please", "thanks", "thank",
+}
+
+
+def transcript_noise(text: str) -> str:
+    """返回噪声原因；空串表示文本通过保守质量门。"""
+    raw = (text or "").strip()
+    if not raw:
+        return "空文本"
+    compact = re.sub(r"[^0-9A-Za-z\u4e00-\u9fff]+", "", raw)
+    if not compact:
+        return "无有效字符"
+    if _KANA.search(raw):
+        return "疑似非课堂语种的噪声转写"
+    if _NUMERIC.fullmatch(raw):
+        return "疑似数字或序号的幻听"
+    if len(compact) <= 3 and compact.lower() not in _SHORT_OK:
+        return "疑似极短碎片幻听"
+    return ""
 
 
 def get_existing(cid: int, event_id: str):
@@ -39,7 +70,7 @@ def transcribe(raw: bytes, filename: str, content_type: str) -> str:
 
 def process_audio(cid: int, chunk, raw: bytes, filename: str, content_type: str, media: str):
     text = transcribe(raw, filename, content_type)
-    if not text:
+    if not text or transcript_noise(text):
         return None
     return _process(cid, chunk, text, media, "audio")
 

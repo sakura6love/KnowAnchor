@@ -40,12 +40,13 @@ export type Entry={
  state?:string
 }
 export type State={events:Entry[],chapters:string[],aliases:Memory[],tree:TreeNode[]}
+export type ConnState='checking'|'online'|'offline'|'unconfigured'
 export type Props={
  cid:number
  name:string
  state:State
  refresh:()=>Promise<void>
- send:(kind:string,text:string,file?:Blob,time?:number)=>Promise<void>
+ send:(kind:string,text:string,file?:Blob,time?:number,contextEventId?:string)=>Promise<void>
  queue:Entry[]
  busy:string
  paused:boolean
@@ -55,6 +56,9 @@ export type Props={
  asr?:boolean
  transcribing:boolean
  sendAudio:(file:Blob)=>Promise<void>
+ conn?:ConnState
+ page?:number
+ recheck?:()=>Promise<{ok:boolean;mode?:string;error?:string}>
 }
 
 export const labels:Record<Result['status'],string>={confirmed:'已确认',pending:'待确认',unmatched:'暂无对应'}
@@ -101,5 +105,6 @@ export const getSessions=(cid:number)=>api('courses/'+cid+'/sessions') as Promis
 export const createSession=(cid:number,title:string)=>api('courses/'+cid+'/sessions',{title})
 export const endSession=(sid:number)=>api('sessions/'+sid+'/end',{},'POST')
 export const getConfusions=(cid:number)=>api('courses/'+cid+'/confusions') as Promise<{confusions:ConfusionRow[]}>
-export const patchConfusion=(id:number,body:Record<string,unknown>)=>api('confusions/'+id,body,'PATCH')
+export const patchConfusion=(id:number,body:Record<string,unknown>)=>api('confusions/'+id,body,'PATCH') as Promise<ConfusionRow>
 export const getEvaluation=()=>api('evaluation/latest') as Promise<Evaluation>
+export const deleteEvent=(cid:number,id:string)=>api(''+cid+'/events/'+encodeURIComponent(id),undefined,'DELETE') as Promise<{deleted:string,reverted:string[]}>
