@@ -11,8 +11,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from . import config, db
-from .core import pdf_parser,sync_queue,asr_service,doc_parser,concept_graph
-from .schemas import Event, Alias, Result
+from .core import pdf_parser,sync_queue,asr_service,doc_parser,concept_graph,live_service
+from .schemas import Event, Alias, Result, LiveChunk, LiveText
 
 MEDIA_EXT={"image/png":"png","image/jpeg":"jpg","image/webp":"webp",
            "audio/webm":"webm","audio/mp4":"m4a","audio/ogg":"ogg","audio/wav":"wav","audio/mpeg":"mp3"}
@@ -228,6 +228,72 @@ def media(key:str):
     if not re.fullmatch(r"[a-f0-9]{32}\.(png|jpg|webp|webm|m4a|ogg|wav|mp3)",key):
         raise HTTPException(404)
     return FileResponse(config.DATA/key,headers={"X-Content-Type-Options":"nosniff"})
+
+@app.post("/api/{cid}/live-text")
+def live_text(cid:int,payload:dict=Body(...)):
+    """实时文本入口：与语音分块共用一条“一次 LLM 产出译文+对齐”管道。"""
+    try:
+        chunk=LiveText.model_validate(payload)
+    except ValidationError:
+        raise HTTPException(422,"实时文本格式无效")
+    if not live_service.course_exists(cid):
+        raise HTTPException(404,"课程不存在")
+    existing=live_service.get_existing(cid,chunk.id)
+    if existing:
+        return {"event":existing}
+    try:
+        item=live_service.process_text(cid,chunk)
+    except LookupError:
+        raise HTTPException(404,"课程不存在")
+    except ValueError as exc:
+        raise HTTPException(422,str(exc))
+    except Exception as exc:
+        raise HTTPException(502,"实时对齐失败，请稍后重试") from exc
+    return {"event":item}
+
+
+@app.post("/api/{cid}/live-chunk")
+def live_chunk(cid:int,payload:str=Form(),file:UploadFile|None=None):
+    """手机端 VAD 切出的 2.5~6s 音频分块：幂等落盘 → ASR(并发1) → 单次LLM → 入库/回填。
+
+    成功返回 {"event": item}；静音/无有效文字返回 {"skipped": true}（不生成事件）。
+    瞬时失败返回 5xx，客户端保留 IndexedDB 草稿并稍后重试；同 id 重传不会重复计算。
+    """
+    try:
+        chunk=LiveChunk.model_validate_json(payload)
+    except ValidationError:
+        raise HTTPException(422,"音频分块格式无效")
+    if not live_service.course_exists(cid):
+        raise HTTPException(404,"课程不存在")
+    existing=live_service.get_existing(cid,chunk.id)
+    if existing:
+        return {"event":existing}
+    if file is None:
+        raise HTTPException(422,"缺少音频分块")
+    if not asr_service.available():
+        raise HTTPException(503,"未配置语音转写：请在 .env 设置 KA_KEY 与 KA_ASR_MODEL")
+    ctype=(file.content_type or "").split(";")[0].strip().lower()
+    ext=MEDIA_EXT.get(ctype)
+    if not ctype.startswith("audio/") or not ext:
+        raise HTTPException(415,"不支持的实时音频格式："+ctype)
+    raw=file.file.read(live_service.MAX_CHUNK_BYTES+1)
+    if not raw:
+        raise HTTPException(422,"音频分块为空")
+    if len(raw)>live_service.MAX_CHUNK_BYTES:
+        raise HTTPException(413,"音频分块超过大小限制")
+    key=uuid4().hex+"."+ext
+    path=config.DATA/key
+    path.write_bytes(raw)
+    try:
+        item=live_service.process_audio(cid,chunk,raw,filename=key,content_type=ctype,media="/api/media/"+key)
+    except Exception as exc:
+        path.unlink(missing_ok=True)
+        raise HTTPException(502,"实时转写或对齐失败，请稍后重试："+type(exc).__name__) from exc
+    if item is None:
+        path.unlink(missing_ok=True)
+        return {"skipped":True,"reason":"这一分块没有识别到有效语音"}
+    return {"event":item}
+
 
 @app.post("/api/{cid}/aliases")
 def remember(cid:int,item:Alias):
@@ -505,5 +571,13 @@ def evaluation_latest():
         return dict(available=False)
 
 dist=config.ROOT/"frontend/dist"
+@app.get("/mobile")
+@app.get("/mobile/")
+def mobile_page():
+    """手机浏览器也可直接打开移动端（用于预览/无 APK 时听记）。"""
+    page=dist/"index.html"
+    if not page.exists():
+        raise HTTPException(404,"前端尚未构建")
+    return FileResponse(page,media_type="text/html")
 if dist.exists():
     app.mount("/",StaticFiles(directory=dist,html=True))

@@ -30,6 +30,9 @@ def refine(book,event,snapshot,course,conn):
     if event.text and event.kind in ("text","audio"):
         item["result"]=align(book["rows"],event.text,history,aliases,conn=conn,course=course)
         for old,update in revise(book["rows"],history,item,aliases,conn,course):
+            old_live=(old.get("result") or {}).get("live")
+            if old_live and not update.get("live"):
+                update["live"]=dict(old_live,backfilled=True)
             backfills.append((old,update))
         item["state"]="refined"
     else:

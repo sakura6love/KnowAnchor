@@ -67,12 +67,15 @@ def _strong(text,item,remote):
         strong=False
     return term,header,strong
 
-def verify(text,context,items,remote,remote_error=False):
-    """模型仅能选已有段落；采纳任意候选需针对被选候选重新核验，习惯记忆走独立证据通道。"""
-    decision=None
-    failed=False
+def verify(text,context,items,remote,remote_error=False,decision=None,judge_failed=False):
+    """模型仅能选已有段落；采纳任意候选需针对被选候选重新核验，习惯记忆走独立证据通道。
+
+    decision 非空时复用合并调用（译文+对齐）的判定，不重复发 LLM；judge_failed 表示
+    合并调用失败，此时与旧路径一致，保留候选待核查而不是让本地启发式强行确认。
+    """
+    failed=judge_failed
     error=""
-    if items and remote and config.CHAT:
+    if items and remote and config.CHAT and decision is None and not judge_failed:
         try:
             decision=judge(text,context,items)
         except Exception:

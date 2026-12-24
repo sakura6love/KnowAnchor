@@ -1,6 +1,7 @@
+import re
 from collections import Counter
 from .. import config
-from .retriever import recall,prepare
+from .retriever import recall,prepare,words,LEXICON
 from .evidence_verifier import verify
 from . import concept_graph
 
@@ -23,7 +24,7 @@ def _anchors(history):
             names.append(result["canonical_concept"])
     return names
 
-def align(rows,text,history=(),aliases=(),baseline="full",conn=None,course=None):
+def align(rows,text,history=(),aliases=(),baseline="full",conn=None,course=None,live=False):
     if "counts" not in rows[0]:
         prepare(dict(rows=rows))
     full=baseline=="full"
@@ -83,7 +84,58 @@ def align(rows,text,history=(),aliases=(),baseline="full",conn=None,course=None)
         item["score"]=round(sum(weight*value for weight,value in zip(config.WEIGHTS,values))
                             if full else parts["S_lexical"],6)
     items.sort(key=lambda item:-item["score"])
-    result=verify(text,context,items[:3],remote,remote_error)
+    live_payload=None
+    live_decision=None
+    if live and config.CHAT and config.KEY:
+        try:
+            from .live_llm import judge_live
+            # 一次非思考调用同时产出：学术英译、普通直译、术语表、对齐判定。
+            from .evidence_verifier import grounded
+            pool = items[:3]
+            # 模型偶尔会改写引文。若它已判 confirmed 但引文未通过逐字核验，
+            # 只在证据核验层再请求一次，不降低门槛，也不让模型直接决定状态。
+            for attempt in range(2):
+                live_decision=judge_live(text,context,pool)
+                idx=live_decision.selected_candidate_index
+                if live_decision.ui_status!="confirmed" or not (0<=idx<len(pool)):
+                    break
+                chosen=pool[idx]; quote=chosen.get("quote","")
+                concept=(live_decision.canonical_concept or "").strip()
+                if not concept or concept.lower() not in quote.lower():
+                    options=list(chosen.get("aliases",[]))+list(chosen.get("hits",[]))
+                    options+= [value for key,value in LEXICON.items() if key in text]
+                    options+= words(text)
+                    for term in sorted({t for t in options if t and len(t)>=2},key=len,reverse=True):
+                        if re.search(r"[A-Za-z]",term):
+                            m=re.search(r"(?<!\w)"+re.escape(term)+r"(?!\w)",quote,re.I)
+                        else:
+                            m=re.search(re.escape(term),quote)
+                        if m:
+                            live_decision.canonical_concept=m.group(0)
+                            break
+                if grounded(live_decision,chosen):
+                    break
+            live_payload=dict(
+                academic_translation=live_decision.academic_translation,
+                literal_translation=live_decision.literal_translation,
+                key_terms=[dict(zh=t.zh,en=t.en) for t in live_decision.key_terms],
+                mode="REMOTE_AI",
+            )
+        except Exception as exc:
+            live_payload=dict(academic_translation="",literal_translation="",key_terms=[],
+                mode="REMOTE_ERROR",error="远程译文/对齐调用失败："+type(exc).__name__)
+    if live_decision is not None:
+        result=verify(text,context,items[:3],True,False,live_decision)
+    elif live and config.CHAT and config.KEY:
+        # 合并调用失败：不重发第二次 judge；与旧路径一致地保守降级为待核查。
+        result=verify(text,context,items[:3],False,True,None,True)
+    else:
+        result=verify(text,context,items[:3],remote,remote_error)
+    if live:
+        if live_payload is None:
+            live_payload=dict(academic_translation="",literal_translation="",key_terms=[],
+                mode="LOCAL_FALLBACK",error="未配置远程对话模型，无法生成英文译文")
+        result["live"]=live_payload
     result.update(chapter_prior=chapter_prior,chapter_jump=jump,challenger=challenger)
     return result
 

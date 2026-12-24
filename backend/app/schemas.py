@@ -39,3 +39,18 @@ class Result(BaseModel):
     confusable_concepts: list[str] = []
     doc_role: str = ""
     source_label: str = ""
+
+class LiveChunk(BaseModel):
+    """手机端实时音频分块；id 用于断网重传幂等。"""
+    id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    time: int = Field(ge=0, le=9999999999999)
+    session: str = Field(default="default", max_length=80)
+    seq: int = Field(default=0, ge=0, le=1000000)
+    duration_ms: int = Field(default=0, ge=0, le=60000)
+
+
+class LiveText(BaseModel):
+    id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    time: int = Field(ge=0, le=9999999999999)
+    session: str = Field(default="default", max_length=80)
+    text: str = Field(min_length=1, max_length=2000)

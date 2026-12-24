@@ -16,6 +16,8 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // 必须在 BridgeActivity 创建桥之前注册，WebView 才能发现 LiveAudio 连续录音插件。
+        registerPlugin(LiveAudioPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         requestRuntimePermissions();

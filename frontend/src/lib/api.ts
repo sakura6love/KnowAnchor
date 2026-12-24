@@ -5,6 +5,14 @@ export type TreeNode={title:string,page:number}
 export type Memory={id:number,chapter:string,phrase:string,term:string,active:number,hit_count:number,context_hint:string,revoked_at:string|null}
 export type Hit={chapter:string,page:number,quote:string,concept?:string,bbox:number[],hits:string[],score_breakdown?:Record<string,number|null>}
 export type BackfillUpdate={old_status:string,new_status:string,reason:string,new_concept?:string,backfill?:string}
+export type LiveTerm={en:string,zh?:string,source?:string}
+export type LiveInfo={
+ academic_translation?:string
+ literal_translation?:string
+ key_terms?:LiveTerm[]
+ backfilled?:boolean
+ error?:string|null
+}
 export type Result={
  status:'confirmed'|'pending'|'unmatched'
  relation:string
@@ -18,6 +26,7 @@ export type Result={
  confusable_concepts?:string[]
  doc_role?:string
  source_label?:string
+ live?:LiveInfo
 }
 export type Entry={
  id:string
