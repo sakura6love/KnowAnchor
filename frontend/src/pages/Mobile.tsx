@@ -1,12 +1,12 @@
 import {useEffect,useState} from 'react'
-import {Camera as CameraIcon,Settings as SettingsIcon,Download,RefreshCw,X,List} from 'lucide-react'
+import {Download,RefreshCw,X,List} from 'lucide-react'
 import {Capacitor} from '@capacitor/core'
 import {Camera,CameraResultType,CameraSource} from '@capacitor/camera'
 import {App as CapApp} from '@capacitor/app'
 import {MobileCapture} from './MobileCapture'
 import {api,type Props,type Course} from '../lib/api'
 import {list,flush} from '../lib/offlineQueue'
-import {getServerBase,setServerBase,apiUrl} from '../lib/platform'
+import {getServerBase,setServerBase,apiUrl,serverProblem} from '../lib/platform'
 
 const VERSION_NOTE='当前版本为 WebView/Capacitor 混合原生应用（支持真机采集、离线缓存与远程精校）；端侧离线 ASR 插件将在后续版本接入'
 type Update={version_code:number,version_name:string,changelog:string,apk_url:string,force_update:boolean,available:boolean}
@@ -29,58 +29,68 @@ export function Mobile(props:Props&{courses:Course[],open:(id:number,page?:numbe
    const photo=await Camera.getPhoto({resultType:CameraResultType.Uri,source:CameraSource.Camera,quality:70})
    if(!photo.webPath)throw new Error('未获取到照片')
    const resp=await fetch(photo.webPath)
-   await props.send('photo','板书照片',await resp.blob())
+   props.send('photo','板书照片',await resp.blob())
   }catch(err){props.toast('拍照失败：'+String((err as Error).message||err))}
  }
+ function saveServerField(){
+  const problem=serverProblem(server)
+  if(problem){setTestMsg(problem);return}
+  setServerBase(server);setServer(server.trim());setTestMsg('已保存，可点“测试连接”验证')
+ }
  async function testConn(){
-  if(noServer){setTestMsg('请先填写服务器地址并保存');return}
+  const problem=serverProblem(server)
+  if(problem){setTestMsg(problem);return}
   setTestMsg('测试中…')
   try{
    const r=await fetch(apiUrl('/api/health'))
-   if(!(r.headers.get('content-type')||'').includes('application/json'))throw new Error('服务器地址不正确或后端未返回 JSON（HTTP '+r.status+'）')
+   if(!(r.headers.get('content-type')||'').includes('application/json'))throw new Error('返回非 JSON')
    const j=await r.json()
    setTestMsg('连接成功：'+j.mode+'（configured='+j.configured+'）')
-  }catch(err){setTestMsg('连接失败：'+String((err as Error).message||err))}
+  }catch{
+   setTestMsg('无法连接到服务器：请确认 ① 地址为电脑局域网 IP 而非 0.0.0.0 ② 手机浏览器能打开该地址/api/health ③ 电脑防火墙放行 8765 端口')
+  }
  }
  async function checkUpdate(){
-  if(noServer){setCheckMsg('请先填写服务器地址并保存');return}
+  const problem=serverProblem(server)
+  if(problem){setCheckMsg(problem);return}
   setCheckMsg('检查中…');setUpdate(null)
   try{
    const r=await fetch(apiUrl('/api/app/version'))
-   if(!(r.headers.get('content-type')||'').includes('application/json'))throw new Error('服务器地址不正确或后端未返回 JSON（HTTP '+r.status+'）')
+   if(!(r.headers.get('content-type')||'').includes('application/json'))throw new Error('非 JSON')
    const j:Update=await r.json()
    if(!j.available){setCheckMsg('暂无发布包');return}
    if(Number(j.version_code)>Number(version.code)){setUpdate(j);setCheckMsg('发现新版本')}
    else setCheckMsg('当前已是最新版本')
-  }catch(err){setCheckMsg('检查失败：'+String((err as Error).message||err))}
+  }catch{
+   setCheckMsg('检查失败：请确认服务器地址可访问、后端已启动且 /api/app/version 返回 JSON')
+  }
  }
  async function retryQueue(){try{await flush();setQueueCount((await list()).length);props.toast('已尝试补传')}catch(err){props.toast(String((err as Error).message||err))}}
  return <div className={'mobile '+(native?'native':'preview')}>
-  <div className="mbar">
-   <strong style={{cursor:'pointer'}} onClick={()=>setShow('settings')}>{props.name}</strong><span className="push"/>
-   {native&&<button onClick={shot}><CameraIcon/>拍板书</button>}
-   <button onClick={()=>setShow('settings')}><SettingsIcon/>设置</button>
-  </div>
-  {noServer&&<div className="mnotice">请先点右上角「设置」填写服务器地址并测试连接</div>}
-  <MobileCapture {...props}/>
-  {show&&<div className="mdrawer">
-   <div className="line"><b>设置</b><span className="push"/><button aria-label="关闭" onClick={()=>setShow('')}><X/></button></div>
-   <section className="card settings">
-    <h3>服务器地址</h3>
-    <label>地址<input value={server} onChange={(e)=>setServer(e.target.value)} placeholder="http://192.168.x.x:8765"/></label>
-    <div className="line"><button onClick={()=>{setServerBase(server);setTestMsg('已保存')}}>保存</button><button onClick={testConn}>测试连接</button></div>
-    {testMsg&&<p>{testMsg}</p>}
-    <hr/><h3>课程</h3>
-    {props.courses.map((c)=><button key={c.id} className={'candidate '+(c.id===props.cid?'active':'')} onClick={()=>{props.open(c.id);setShow('')}}><List/>{c.name}</button>)}
-    <hr/><h3>离线队列 · {queueCount}</h3>
-    <button onClick={retryQueue}><RefreshCw/>立即补传</button>
-    <hr/><h3>应用更新</h3>
-    <p>当前版本 {version.name}（{version.code}）</p>
-    <button onClick={checkUpdate}><Download/>检查更新</button>
-    {checkMsg&&<p>{checkMsg}</p>}
-    {update&&<div className="update"><b>新版本 {update.version_name}</b><p>{update.changelog}</p>{update.force_update&&<small>此版本为强制更新</small>}
-     <button className="primary" onClick={()=>window.open(apiUrl(update.apk_url),'_blank')}><Download/>下载新版 APK</button></div>}
-    <hr/><p className="note">{VERSION_NOTE}</p>
+  <MobileCapture {...props} asr={props.asr} onSettings={()=>setShow('settings')} onShot={native?shot:undefined}/>
+  {show&&<div className="sheet-backdrop" onClick={()=>setShow('')}>
+   <section className="sheet-panel" onClick={(event)=>event.stopPropagation()}>
+    <div className="sheet-handle"/>
+    <header className="sheet-head"><b>设置</b>
+     <button aria-label="关闭设置" onClick={()=>setShow('')}><X/></button>
+    </header>
+    <div className="sheet-body">
+     <h3>服务器地址</h3>
+     <label>地址<input value={server} onChange={(e)=>setServer(e.target.value)} placeholder="http://10.236.14.177:8765"/></label>
+     <div className="line"><button onClick={saveServerField}>保存</button><button onClick={testConn}>测试连接</button></div>
+     {testMsg&&<p>{testMsg}</p>}
+     <h3>课程选择</h3>
+     {props.courses.map((c)=><button key={c.id} className={'candidate '+(c.id===props.cid?'active':'')} onClick={()=>{props.open(c.id);setShow('')}}><List/>{c.name}</button>)}
+     <h3>离线队列 · {queueCount}</h3>
+     <button onClick={retryQueue}><RefreshCw/>立即补传</button>
+     <h3>应用更新</h3>
+     <p>当前版本 {version.name}（{version.code}）</p>
+     <button onClick={checkUpdate}><Download/>检查更新</button>
+     {checkMsg&&<p>{checkMsg}</p>}
+     {update&&<div className="update"><b>新版本 {update.version_name}</b><p>{update.changelog}</p>{update.force_update&&<small>此版本为强制更新</small>}
+      <button className="primary" onClick={()=>window.open(apiUrl(update.apk_url),'_blank')}><Download/>下载新版 APK</button></div>}
+     <p className="note">{VERSION_NOTE}</p>
+    </div>
    </section>
   </div>}
  </div>
