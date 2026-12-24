@@ -2,6 +2,7 @@ from collections import Counter
 from .. import config
 from .retriever import recall,prepare
 from .evidence_verifier import verify
+from . import concept_graph
 
 def prior(history):
     """从已确认的滑动窗口重建进度，在跳章处截断旧先验。"""
@@ -13,6 +14,14 @@ def prior(history):
         if result.get("chapter_jump"):
             break
     return {key:value/sum(weights.values()) for key,value in weights.items() if value}
+
+def _anchors(history):
+    names=[]
+    for event in history[-config.WINDOW:]:
+        result=event.get("result") or {}
+        if result.get("status")=="confirmed" and result.get("canonical_concept"):
+            names.append(result["canonical_concept"])
+    return names
 
 def align(rows,text,history=(),aliases=(),baseline="full",conn=None,course=None):
     if "counts" not in rows[0]:
@@ -46,11 +55,29 @@ def align(rows,text,history=(),aliases=(),baseline="full",conn=None,course=None)
         chapter_prior={challenger:1.0}
     last=next((event["result"]["candidates"][0] for event in reversed(history)
                if event["result"]["status"]=="confirmed"),None)
+    anchors=_anchors(history)
+    graph_ready=False
+    if conn is not None and course is not None:
+        try:
+            graph_ready=concept_graph.has_graph(conn,course)
+        except Exception:
+            graph_ready=False
     for item in items:
         parts=item["score_breakdown"]
-        # 教材相邻段落构成顺序图；旧版记录缺少编号时关闭该项。
-        parts["S_graph"]=float(bool(last and "chunk_id" in last and not jump and
+        # 回退：教材相邻段落顺序图（无真实图谱时保留旧行为，避免破坏既有用例）
+        fallback=float(bool(last and "chunk_id" in last and not jump and
             abs(int(item["chunk_id"])-int(last["chunk_id"]))<=1))
+        sgraph=fallback
+        conf=[]
+        if graph_ready:
+            try:
+                names=concept_graph.names_in_quote(conn,course,item["quote"])
+                sgraph,conf=concept_graph.score(conn,course,anchors,names)
+            except Exception:
+                sgraph=fallback
+                conf=[]
+        parts["S_graph"]=sgraph
+        item["confusable_concepts"]=conf
         parts["S_chapter"]=chapter_prior.get(item["chapter"],0)
         values=[parts[key] for key in ("S_fused","S_context","S_chapter","S_graph","S_history")]
         item["score"]=round(sum(weight*value for weight,value in zip(config.WEIGHTS,values))

@@ -1,12 +1,14 @@
 import {createRoot} from 'react-dom/client'
 import {useState,useEffect,useRef} from 'react'
-import {Anchor,Columns3,Smartphone,Library,Brain,ScrollText,WifiOff,Wifi} from 'lucide-react'
+import {Anchor,Columns3,Smartphone,Library,Brain,ScrollText,GitBranch,CircleHelp,WifiOff,Wifi} from 'lucide-react'
 import {Capacitor} from '@capacitor/core'
 import {Network} from '@capacitor/network'
 import {Workbench} from './pages/Workbench'
 import {MobileCapture} from './pages/MobileCapture'
 import {Mobile} from './pages/Mobile'
 import {CourseDashboard,Memory,Report} from './pages/CourseDashboard'
+import {ConceptGraph} from './pages/ConceptGraph'
+import {Confusions} from './pages/Confusions'
 import {api,type Course,type State,type Entry} from './lib/api'
 import {save,flush,list} from './lib/offlineQueue'
 import {isNative,getServerBase} from './lib/platform'
@@ -14,7 +16,7 @@ import './style.css'
 
 const MODE_TEXT:Record<string,string>={
  REMOTE_READY:'远程待调用',REMOTE_AI:'远程在线',REMOTE_ERROR:'调用异常·已降级',LOCAL_FALLBACK:'本地模式'}
-const TABS=[{icon:Columns3,label:'工作台'},{icon:Smartphone,label:'采集'},{icon:Library,label:'课程'},{icon:Brain,label:'记忆'},{icon:ScrollText,label:'报告'}]
+const TABS=[{icon:Columns3,label:'工作台'},{icon:Smartphone,label:'采集'},{icon:Library,label:'课程'},{icon:Brain,label:'记忆'},{icon:ScrollText,label:'报告'},{icon:GitBranch,label:'概念脉络'},{icon:CircleHelp,label:'疑问诊所'}]
 
 function App(){
  const [courses,setCourses]=useState<Course[]>([])
@@ -95,7 +97,8 @@ function App(){
  const label=MODE_TEXT[status.mode]||'连接中'
  const tip=status.mode==='REMOTE_ERROR'?(status.last_error||'远程调用异常，已降级本地'):label
  const pages=[<Workbench {...props} demo={demo} key={'w'+cid}/>,<MobileCapture {...props} key={'m'+cid}/>,
-  <CourseDashboard {...props} courses={courses} open={open}/>,<Memory {...props}/>,<Report {...props}/>]
+  <CourseDashboard {...props} courses={courses} open={open}/>,<Memory {...props}/>,<Report {...props}/>,
+  <ConceptGraph {...props} open={open}/>,<Confusions {...props} open={open}/>]
  return <>
   <div className="app">
    <aside className="rail">

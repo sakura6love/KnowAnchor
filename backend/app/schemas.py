@@ -4,10 +4,11 @@ from pydantic import BaseModel, Field
 # 客户端只上传事实，锚点与证据状态均由服务端计算。
 class Event(BaseModel):
     id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
-    kind: Literal["text","question","audio","photo"]
+    kind: Literal["text","question","audio","photo","mark"]
     text: str = Field(default="", max_length=2000)
     time: int = Field(ge=0, le=9999999999999)
     session: str = Field(default="default",max_length=80)
+    is_confused: bool = False
 
 class Alias(BaseModel):
     phrase: str = Field(min_length=2,max_length=64)
@@ -34,3 +35,7 @@ class Result(BaseModel):
     chapter_prior: dict={}
     backfill_update: dict | None=None
     backfill: str = ""
+    # v2.0：易混概念（contrast 边）与来源标签（doc_role / 位置）
+    confusable_concepts: list[str] = []
+    doc_role: str = ""
+    source_label: str = ""

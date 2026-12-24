@@ -1,14 +1,17 @@
+import hashlib
 import json
 import re
+import threading
+from pathlib import Path
 from contextlib import asynccontextmanager
 from uuid import uuid4
-from fastapi import FastAPI, Form, UploadFile, HTTPException
+from fastapi import FastAPI, Form, UploadFile, HTTPException, Body
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from . import config, db
-from .core import pdf_parser,sync_queue,asr_service
+from .core import pdf_parser,sync_queue,asr_service,doc_parser,concept_graph
 from .schemas import Event, Alias, Result
 
 MEDIA_EXT={"image/png":"png","image/jpeg":"jpg","image/webp":"webp",
@@ -86,6 +89,16 @@ def get_book(conn,cid):
     if not row:
         raise HTTPException(404,"课程不存在")
     return json.loads(row["book"])
+
+def ensure_session(conn,course):
+    """确保每门课有一个活动课次（兼容旧 events）。"""
+    row=conn.execute("SELECT id FROM sessions WHERE course_id=? AND status='active' ORDER BY id DESC LIMIT 1",
+                     (course,)).fetchone()
+    if row:
+        return row["id"]
+    cur=conn.execute("INSERT INTO sessions(course_id,title,started_at,status,summary_json) "
+                     "VALUES(?,?,CURRENT_TIMESTAMP,'active','{}')",(course,"默认课次"))
+    return cur.lastrowid
 
 @app.get("/api/health")
 def health():
@@ -195,6 +208,18 @@ def receive(cid:int,payload:str=Form(),file:UploadFile|None=None):
     # ⑤ 短事务写回转写文本与精校结果
     with db.database() as conn:
         sync_queue.finalize(conn,cid,item,backfills)
+        # 疑问诊所：没听懂 / 疑问 / mark 事件生成快照
+        if event.kind=="mark" or event.is_confused or (event.kind=="question" and "没听懂" in (event.text or "")):
+            sid=ensure_session(conn,cid)
+            snapshot=dict(text=event.text,
+                          candidates=((item.get("result") or {}).get("candidates") or [])[:2],
+                          mode=(item.get("result") or {}).get("mode"))
+            conn.execute(
+                "INSERT INTO confusion_items(course_id,session_id,utterance_id,created_at,context_snapshot_json,"
+                "board_media,audio_media) VALUES(?,?,?,CURRENT_TIMESTAMP,?,?,?)",
+                (cid,sid,event.id,json.dumps(snapshot,ensure_ascii=False),
+                 item.get("media") if event.kind=="photo" else "",
+                 item.get("media") if event.kind=="audio" else ""))
     return item
 
 @app.get("/api/media/{key}")
@@ -228,6 +253,256 @@ def schema():
 def report():
     path=config.DATA/"benchmark.json"
     return json.loads(path.read_text(encoding="utf8")) if path.exists() else None
+
+DOCS_DIR=config.DATA/"docs"
+DOCS_DIR.mkdir(parents=True,exist_ok=True)
+
+def _fingerprint(conn,course):
+    shas=[r["sha256"] for r in conn.execute(
+        "SELECT sha256 FROM documents WHERE course_id=? AND sha256 IS NOT NULL",(course,))]
+    if not shas:
+        row=conn.execute("SELECT book FROM courses WHERE id=?",(course,)).fetchone()
+        return hashlib.sha1((row["book"] if row else "").encode()).hexdigest()[:16]
+    return hashlib.sha1("|".join(sorted(shas)).encode()).hexdigest()[:16]
+
+def _job(cid,doc_id,job_id,stage,pct,status,error=""):
+    with db.database() as conn:
+        conn.execute("UPDATE jobs SET stage=?,progress_pct=?,status=?,error=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                     (stage,pct,status,error,job_id))
+
+def _process_document(cid,doc_id,job_id,path,filename,doc_role):
+    import os
+    try:
+        _job(cid,doc_id,job_id,"parsing",10,"running")
+        book=doc_parser.parse_file(path,filename,doc_role)
+        rows=book["rows"]
+        with db.database() as conn:
+            conn.execute("DELETE FROM doc_chunks WHERE doc_id=?",(doc_id,))
+            for row in rows:
+                conn.execute("INSERT INTO doc_chunks(course_id,doc_id,doc_role,page_or_slide,heading_path,text,"
+                    "normalized_text,speaker_notes,bboxes_json,parent_text,tokens_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (cid,doc_id,doc_role,str(row["page"]),row.get("heading_path",""),row["quote"],
+                     row["quote"].lower(),row.get("speaker_notes",""),json.dumps(row.get("bbox",[])),
+                     row.get("parent_text",row["quote"]),json.dumps(doc_parser.tokens_of(row["quote"]),ensure_ascii=False)))
+            conn.execute("UPDATE documents SET page_count=?,is_scanned=?,status='parsed' WHERE id=?",
+                         (book["page_count"],int(book["is_scanned"]),doc_id))
+        _job(cid,doc_id,job_id,"embedding",50,"running")
+        meta=dict(embedding="skipped")
+        try:
+            if config.MODEL and config.KEY and os.getenv("KA_DOC_EMBED","0")=="1":
+                from .core.retriever import request
+                texts=[r["quote"] for r in rows]
+                for start in range(0,len(texts),16):
+                    resp=request("/embeddings",{"model":config.MODEL,"input":texts[start:start+16]})
+                    vectors=[d["embedding"] for d in resp.get("data",[])]
+                    with db.database() as conn:
+                        for off,vec in enumerate(vectors):
+                            conn.execute("INSERT OR REPLACE INTO chunk_vectors(course_id,chunk_id,model_name,vector_blob)"
+                                " VALUES(?,?,?,?)",(cid,f"{doc_id}#{start+off}",config.URL+"|"+config.MODEL,json.dumps(vec)))
+                meta["embedding"]="cached"
+        except Exception as exc:
+            meta["embedding"]="error:"+type(exc).__name__
+        _job(cid,doc_id,job_id,"graph",80,"running")
+        try:
+            with db.database() as conn:
+                concept_graph.build_from_chunks(conn,cid)
+        except Exception:
+            pass
+        try:
+            with db.database() as conn:
+                allchunks=conn.execute("SELECT * FROM doc_chunks WHERE course_id=? ORDER BY doc_id,id",(cid,)).fetchall()
+                mirror=[dict(page=i+1,chapter=c["heading_path"] or "正文",quote=c["text"],
+                             bbox=json.loads(c["bboxes_json"] or "[0,0,1,1]"),doc_role=c["doc_role"])
+                        for i,c in enumerate(allchunks)]
+                if mirror:
+                    from .core.retriever import prepare
+                    mbook=dict(rows=mirror,tree=[])
+                    prepare(mbook)
+                    conn.execute("UPDATE courses SET book=? WHERE id=?",(json.dumps(mbook),cid))
+                conn.execute("UPDATE documents SET status='ready',meta_json=? WHERE id=?",
+                             (json.dumps(meta,ensure_ascii=False),doc_id))
+        except Exception:
+            pass
+        _job(cid,doc_id,job_id,"done",100,"success")
+    except Exception as exc:
+        _job(cid,doc_id,job_id,"failed",100,"failed",type(exc).__name__+": "+str(exc)[:120])
+        with db.database() as conn:
+            conn.execute("UPDATE documents SET status='failed' WHERE id=?",(doc_id,))
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+@app.post("/api/courses/{cid}/documents",status_code=202)
+def upload_document(cid:int,file:UploadFile,doc_role:str=Form("textbook")):
+    ext=Path(file.filename or "").suffix.lower()
+    if ext in (".ppt",".doc"):
+        raise HTTPException(422,"旧版格式暂请另存为 .pptx / .docx 后上传")
+    if ext not in doc_parser.WHITELIST:
+        raise HTTPException(422,"仅支持 .pdf/.pptx/.docx/.md/.txt/.csv")
+    raw=file.file.read(50_000_001)
+    if not raw or len(raw)>50_000_000:
+        raise HTTPException(413,"附件为空或超过 50MB")
+    sha=hashlib.sha256(raw).hexdigest()
+    with db.database() as conn:
+        get_book(conn,cid)
+        dup=conn.execute("SELECT id,status FROM documents WHERE course_id=? AND sha256=?",(cid,sha)).fetchone()
+        if dup:
+            return dict(status="exists",doc_id=dup["id"],dup_state=dup["status"],
+                        message="相同文件已存在，已跳过重复解析与向量化")
+        key=uuid4().hex+ext
+        path=DOCS_DIR/key
+        path.write_bytes(raw)
+        cur=conn.execute("INSERT INTO documents(course_id,filename,sha256,file_type,doc_role,storage_path,"
+            "preview_pdf_path,page_count,is_scanned,status,meta_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)",
+            (cid,file.filename,sha,ext.lstrip('.'),doc_role,str(path),"",0,0,"processing","{}"))
+        doc_id=cur.lastrowid
+        jc=conn.execute("INSERT INTO jobs(course_id,doc_id,job_type,stage,progress_pct,status,error,created_at,updated_at)"
+            " VALUES(?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",(cid,doc_id,"parse","queued",0,"queued",""))
+        job_id=jc.lastrowid
+    threading.Thread(target=_process_document,args=(cid,doc_id,job_id,str(path),file.filename,doc_role),daemon=True).start()
+    return dict(job_id=job_id,doc_id=doc_id,status="queued")
+
+@app.get("/api/courses/{cid}/documents")
+def list_documents(cid:int):
+    with db.database() as conn:
+        return dict(documents=[dict(r) for r in conn.execute(
+            "SELECT * FROM documents WHERE course_id=? ORDER BY id DESC",(cid,))])
+
+@app.get("/api/jobs/{job_id}")
+def get_job(job_id:int):
+    with db.database() as conn:
+        row=conn.execute("SELECT * FROM jobs WHERE id=?",(job_id,)).fetchone()
+    if not row:
+        raise HTTPException(404,"任务不存在")
+    return dict(row)
+
+@app.get("/api/courses/{cid}/graph")
+def get_graph(cid:int):
+    with db.database() as conn:
+        get_book(conn,cid)
+        payload=concept_graph.graph_payload(conn,cid)
+        events=db.entries(conn,cid)
+        confusions=conn.execute("SELECT COUNT(*) FROM confusion_items WHERE course_id=?",(cid,)).fetchone()[0]
+    confirmed=sum(1 for e in events if (e.get("result") or {}).get("status")=="confirmed")
+    pending=sum(1 for e in events if (e.get("result") or {}).get("status")=="pending")
+    payload["stats"]=dict(events=len(events),confirmed=confirmed,pending=pending,confusions=confusions)
+    return payload
+
+@app.post("/api/courses/{cid}/compare")
+def compare(cid:int,payload:dict=Body(...)):
+    import os
+    from .core.dynamic_aligner import align as align_fn
+    from .core.retriever import recall as recall_fn
+    text=payload.get("text") or ""
+    utterance=payload.get("utterance_id")
+    with db.database() as conn:
+        book=get_book(conn,cid)
+        persisted=None
+        if utterance:
+            row=conn.execute("SELECT payload FROM events WHERE course=? AND id=?",(cid,utterance)).fetchone()
+            if row:
+                item=json.loads(row[0]); text=item.get("text") or text; persisted=item.get("result")
+            if not text:
+                raise HTTPException(404,"未找到该语句")
+        fp=_fingerprint(conn,cid)
+    th=hashlib.sha1(text.encode("utf8")).hexdigest()[:16]
+    modes=["naive_translate","static_rag","knowanchor_full"]
+    cached={}
+    with db.database() as conn:
+        for m in modes:
+            r=conn.execute("SELECT payload FROM compare_cache WHERE course_id=? AND mode=? AND text_hash=? AND doc_fingerprint=?",
+                           (cid,m,th,fp)).fetchone()
+            if r:
+                cached[m]=json.loads(r[0])
+    if len(cached)==len(modes):
+        return dict(course_id=cid,text=text,doc_fingerprint=fp,text_hash=th,cached=True,
+                    **{m:cached[m] for m in modes})
+    naive=dict(translation="（未配置远程模型，本地回退不做字面直译）",mode="LOCAL_FALLBACK")
+    if config.CHAT and config.KEY:
+        try:
+            from .core.retriever import request
+            resp=request("/chat/completions",{"model":config.CHAT,"messages":[
+                {"role":"user","content":"仅将下面课堂口语直译为英文，不解释、不加引号："+text}]})
+            naive=dict(translation=resp["choices"][0]["message"]["content"],mode="REMOTE_AI")
+        except Exception:
+            naive=dict(translation="（远程直译失败，本地回退）",mode="LOCAL_FALLBACK")
+    top=None
+    try:
+        items=list(recall_fn(book["rows"],text,"","",[],"full",None,cid,False))
+        top=items[0] if items else None
+    except Exception:
+        top=None
+    static=dict(top1=({k:top.get(k) for k in ("chapter","page","quote","chunk_id")} if top else None))
+    if persisted is not None:
+        full=dict(persisted)
+    else:
+        try:
+            with db.database() as conn:
+                aliases=db.memory(conn,cid)
+            base="bm25" if os.getenv("KA_COMPARE_OFFLINE","0")=="1" else "full"
+            full=align_fn(book["rows"],text,[],aliases,base,None,cid)
+        except Exception as exc:
+            full=dict(status="unmatched",reason="compare_error:"+type(exc).__name__,mode="LOCAL_FALLBACK",
+                      candidates=[],confusable_concepts=[])
+    result=dict(naive_translate=naive,static_rag=static,knowanchor_full=full)
+    with db.database() as conn:
+        for m,v in result.items():
+            conn.execute("INSERT OR REPLACE INTO compare_cache(course_id,mode,text_hash,doc_fingerprint,payload,created_at)"
+                         " VALUES(?,?,?,?,?,CURRENT_TIMESTAMP)",(cid,m,th,fp,json.dumps(v,ensure_ascii=False)))
+    return dict(course_id=cid,text=text,doc_fingerprint=fp,text_hash=th,cached=False,**result)
+
+@app.get("/api/courses/{cid}/sessions")
+def list_sessions(cid:int):
+    with db.database() as conn:
+        return dict(sessions=[dict(r) for r in conn.execute("SELECT * FROM sessions WHERE course_id=? ORDER BY id DESC",(cid,))])
+
+@app.post("/api/courses/{cid}/sessions")
+def create_session(cid:int,payload:dict|None=Body(default=None)):
+    with db.database() as conn:
+        get_book(conn,cid)
+        title=((payload or {}).get("title") or "课次")
+        cur=conn.execute("INSERT INTO sessions(course_id,title,started_at,status,summary_json)"
+                         " VALUES(?,?,CURRENT_TIMESTAMP,'active','{}')",(cid,title))
+        return dict(id=cur.lastrowid,title=title,status="active")
+
+@app.post("/api/sessions/{sid}/end")
+def end_session(sid:int):
+    with db.database() as conn:
+        conn.execute("UPDATE sessions SET status='ended',ended_at=CURRENT_TIMESTAMP WHERE id=?",(sid,))
+        row=conn.execute("SELECT * FROM sessions WHERE id=?",(sid,)).fetchone()
+    if not row:
+        raise HTTPException(404,"课次不存在")
+    return dict(row)
+
+@app.get("/api/courses/{cid}/confusions")
+def list_confusions(cid:int):
+    with db.database() as conn:
+        return dict(confusions=[dict(r) for r in conn.execute(
+            "SELECT * FROM confusion_items WHERE course_id=? ORDER BY id DESC",(cid,))])
+
+@app.patch("/api/confusions/{item_id}")
+def patch_confusion(item_id:int,payload:dict|None=Body(default=None)):
+    payload=payload or {}
+    with db.database() as conn:
+        row=conn.execute("SELECT id FROM confusion_items WHERE id=?",(item_id,)).fetchone()
+        if not row:
+            raise HTTPException(404,"疑问项不存在")
+        if "mastered" in payload:
+            conn.execute("UPDATE confusion_items SET mastered=? WHERE id=?",(1 if payload["mastered"] else 0,item_id))
+        if "note" in payload:
+            conn.execute("UPDATE confusion_items SET note=? WHERE id=?",(payload["note"],item_id))
+        return dict(conn.execute("SELECT * FROM confusion_items WHERE id=?",(item_id,)).fetchone())
+
+@app.get("/api/evaluation/latest")
+def evaluation_latest():
+    path=config.ROOT/"reports"/"benchmark_latest.json"
+    if not path.exists():
+        return dict(available=False)
+    try:
+        return dict(available=True,**json.loads(path.read_text(encoding="utf8")))
+    except (ValueError,OSError):
+        return dict(available=False)
 
 dist=config.ROOT/"frontend/dist"
 if dist.exists():

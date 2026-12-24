@@ -15,6 +15,9 @@ export type Result={
  confidence_level?:string
  reranked?:boolean
  backfill_update?:BackfillUpdate|null
+ confusable_concepts?:string[]
+ doc_role?:string
+ source_label?:string
 }
 export type Entry={
  id:string
@@ -68,3 +71,26 @@ export async function api(path:string,body?:FormData|Record<string,unknown>,meth
  }
  return res.json()
 }
+
+// —— v2.0 后端新 API ——
+export type DocumentRow={id:number,filename:string,file_type:string,doc_role:string,page_count:number,is_scanned:number,status:string}
+export type Job={id:number,stage:string,progress_pct:number,status:string,error:string}
+export type GraphNode={id:number,canonical_name:string,mention_count:number,confirmed_count:number,confused_count:number,page_or_slide:string,source:string}
+export type GraphEdge={id:number,source_node_id:number,target_node_id:number,edge_type:'prerequisite'|'part_of'|'related'|'contrast',weight:number}
+export type GraphPayload={nodes:GraphNode[],edges:GraphEdge[],source:string,stats?:Record<string,number>}
+export type CompareResult={cached:boolean,text:string,doc_fingerprint:string,naive_translate:any,static_rag:any,knowanchor_full:any}
+export type SessionRow={id:number,title:string,status:string,started_at:string,ended_at:string|null}
+export type ConfusionRow={id:number,session_id:number,utterance_id:string,created_at:string,context_snapshot_json:string,board_media:string,audio_media:string,resolved_by_backfill:number,mastered:number,note:string}
+export type Evaluation={available:boolean,split?:string,note?:string,variants?:Record<string,Record<string,number|null>>}
+
+export const uploadDocument=(cid:number,file:File,docRole:string)=>{const data=new FormData();data.set('file',file);data.set('doc_role',docRole);return api('courses/'+cid+'/documents',data)}
+export const getJob=(id:number)=>api('jobs/'+id) as Promise<Job>
+export const getDocuments=(cid:number)=>api('courses/'+cid+'/documents') as Promise<{documents:DocumentRow[]}>
+export const getGraph=(cid:number)=>api('courses/'+cid+'/graph') as Promise<GraphPayload>
+export const compareSentence=(cid:number,payload:Record<string,unknown>)=>api('courses/'+cid+'/compare',payload) as Promise<CompareResult>
+export const getSessions=(cid:number)=>api('courses/'+cid+'/sessions') as Promise<{sessions:SessionRow[]}>
+export const createSession=(cid:number,title:string)=>api('courses/'+cid+'/sessions',{title})
+export const endSession=(sid:number)=>api('sessions/'+sid+'/end',{},'POST')
+export const getConfusions=(cid:number)=>api('courses/'+cid+'/confusions') as Promise<{confusions:ConfusionRow[]}>
+export const patchConfusion=(id:number,body:Record<string,unknown>)=>api('confusions/'+id,body,'PATCH')
+export const getEvaluation=()=>api('evaluation/latest') as Promise<Evaluation>

@@ -14,8 +14,9 @@ import {
   PenLine,
   ChevronDown,
   LocateFixed,
+  Waypoints,
 } from 'lucide-react'
-import { type Props, type Entry, labels, concept, clock } from '../lib/api'
+import { type Props, type Entry, labels, concept, clock, compareSentence, type CompareResult } from '../lib/api'
 import { apiUrl } from '../lib/platform'
 import { Reader } from '../components/Reader'
 import { Waiting, Modal, MemoryForm, Empty } from '../components/UI'
@@ -89,7 +90,9 @@ export function Workbench(props: Props & { demo: string[] }) {
   const [focus, locate] = useState(0),
     [play, signal] = useState(0),
     [image, light] = useState(''),
-    [reason, why] = useState('')
+    [reason, why] = useState(''),
+    [compare, setCompare] = useState<CompareResult | null>(null),
+    [cmpBusy, setCmpBusy] = useState(false)
   const grid = useRef<HTMLDivElement>(null),
     scroll = useRef<HTMLDivElement>(null)
   const rows: Entry[] = [
@@ -156,6 +159,17 @@ export function Workbench(props: Props & { demo: string[] }) {
     navigate()
     edit('')
   }
+  async function openCompare(target?: Entry) {
+    if (!target) return
+    setCmpBusy(true)
+    try {
+      setCompare(await compareSentence(cid, { utterance_id: target.id, text: target.text }))
+    } catch (error) {
+      props.toast(String(error))
+    } finally {
+      setCmpBusy(false)
+    }
+  }
   return (
     <main ref={grid} className={'desk ' + (closed ? 'closed' : '')}>
       <section className="flow">
@@ -170,6 +184,14 @@ export function Workbench(props: Props & { demo: string[] }) {
           >
             <Bookmark />
           </button>
+        </div>
+        <div className="trajectory">
+          {rows.map((item) => {
+            const value = item.kind === 'question' ? 'mark' : (item.result?.status || 'unmatched')
+            return <button key={item.id} className={'tdot ' + value}
+              title={clock(item.time) + ' · ' + (concept(item) || item.text || '')}
+              onClick={() => navigate(item.id)} />
+          })}
         </div>
         <div className="filters">
           <label>
@@ -365,18 +387,20 @@ export function Workbench(props: Props & { demo: string[] }) {
                     <div className="quote">
                       <div className="line">
                         <Quote />
-                        教材原文
-                        <button
-                          className="end"
-                          onClick={() => locate(focus + 1)}
-                        >
+                        {({ textbook: '教材', slides: '课件', handout: '讲义', glossary: '词表' } as Record<string, string>)[result?.doc_role || ''] || '教材'}
+                        <button className="end" onClick={() => locate(focus + 1)}>
                           <LocateFixed />
-                          p. {hit.page}
+                          {result?.source_label || 'p. ' + hit.page}
                         </button>
                       </div>
                       <blockquote>{hit.quote}</blockquote>
                       <small>{hit.chapter}</small>
                     </div>
+                    {result?.confusable_concepts && result.confusable_concepts.length > 0 && (
+                      <div className="confusable">
+                        易混辨析：{result.confusable_concepts.map((name) => <span className="pill" key={name}>{name}</span>)}
+                      </div>
+                    )}
                   </>
                 )}
                 <div className="actions">
@@ -386,6 +410,10 @@ export function Workbench(props: Props & { demo: string[] }) {
                   >
                     <Headphones />
                     回听原声
+                  </button>
+                  <button disabled={!row || cmpBusy} onClick={() => void openCompare(row)}>
+                    <Waypoints />
+                    {cmpBusy ? '对照中…' : '三路对照'}
                   </button>
                   <button
                     onClick={() =>
@@ -463,6 +491,35 @@ export function Workbench(props: Props & { demo: string[] }) {
             )}
           </section>
         </>
+      )}
+      {compare && (
+        <Modal close={() => setCompare(null)}>
+          <h2>同句三路对照</h2>
+          <div className="compare-grid">
+            <div className="cmpcol">
+              <h4>普通字面直译</h4>
+              <small>{compare.naive_translate?.mode || '—'}</small>
+              <p>{compare.naive_translate?.translation || '—'}</p>
+            </div>
+            <div className="cmpcol">
+              <h4>标准静态 RAG</h4>
+              <small>单句 Top-1</small>
+              <blockquote className="quote">{compare.static_rag?.top1?.quote || '无候选'}</blockquote>
+              <small>{compare.static_rag?.top1 ? 'p.' + compare.static_rag.top1.page + ' · ' + compare.static_rag.top1.chapter : '—'}</small>
+            </div>
+            <div className="cmpcol full">
+              <h4>知锚完整引擎</h4>
+              <small>{compare.knowanchor_full?.mode || '—'} · {compare.cached ? '缓存命中' : '实时计算'}</small>
+              <p>{compare.knowanchor_full?.reason || '—'}</p>
+              {compare.knowanchor_full?.reranked && <span className="tag reranked">语义重排确认</span>}
+              {compare.knowanchor_full?.confusable_concepts?.length > 0 && (
+                <div className="confusable">易混：{compare.knowanchor_full.confusable_concepts.join('、')}</div>
+              )}
+              <small>状态：{(labels as Record<string, string>)[compare.knowanchor_full?.status || 'unmatched']}</small>
+            </div>
+          </div>
+          <small>{compare.cached ? '缓存命中' : '实时计算'} · {compare.doc_fingerprint}</small>
+        </Modal>
       )}
       {memory && (
         <MemoryForm props={props} row={row} close={() => form(false)} />

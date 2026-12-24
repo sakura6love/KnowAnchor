@@ -7,13 +7,22 @@ import {
   Copy,
   Plus,
   BookOpen,
+  FileText,
+  AlertTriangle,
 } from 'lucide-react'
 import {
   type Props,
   type Course,
   type State,
   type Memory as Alias,
+  type DocumentRow,
+  type Job,
+  type Evaluation,
   api,
+  uploadDocument,
+  getJob,
+  getDocuments,
+  getEvaluation,
 } from '../lib/api'
 import { Waiting, Empty, MemoryForm } from '../components/UI'
 import { loadBook } from '../components/Reader'
@@ -80,11 +89,83 @@ function Card({
     </section>
   )
 }
+const ROLE_LABEL: Record<string, string> = { textbook: '英文教材', slides: '课程课件', handout: '讲义作业', glossary: '术语表' }
+const STAGE_LABEL: Record<string, string> = { queued: '排队', parsing: '解析', embedding: '向量化', graph: '构图', done: '就绪', failed: '失败' }
+
+function DocumentsSection({ cid, toast }: { cid: number; toast: (m: string) => void }) {
+  const [role, setRole] = useState('textbook')
+  const [list, setList] = useState<DocumentRow[]>([])
+  const [job, setJob] = useState<Job | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [drag, setDrag] = useState(false)
+  async function reload() {
+    try { const data = await getDocuments(cid); setList(data.documents) } catch { /* ignore */ }
+  }
+  useEffect(() => { void reload() }, [cid])
+  async function upload(file?: File) {
+    if (!file) return
+    const ok = ['.pdf', '.pptx', '.docx', '.md', '.txt', '.csv'].some((ext) => file.name.toLowerCase().endsWith(ext))
+    if (!ok) { toast('支持 .pdf/.pptx/.docx/.md/.txt/.csv；旧 .ppt/.doc 请另存为新格式'); return }
+    setBusy(true); setJob(null)
+    try {
+      const resp = await uploadDocument(cid, file, role) as { job_id?: number; status?: string }
+      if (resp.status === 'exists') { toast('相同文件已存在，已跳过重复解析/向量化'); await reload(); return }
+      let cur: Job | null = null
+      for (let i = 0; i < 150; i += 1) {
+        cur = await getJob(resp.job_id as number)
+        setJob(cur)
+        if (cur.status === 'success' || cur.status === 'failed') break
+        await new Promise((resolve) => setTimeout(resolve, 600))
+      }
+      if (cur?.status === 'success') { toast('资料解析完成 · 已纳入检索'); await reload() }
+      else toast('解析失败：' + (cur?.error || '未知'))
+    } catch (error) { toast(String(error)) } finally { setBusy(false) }
+  }
+  return (
+    <section className="docs">
+      <div className="line"><b>资料关联 · 当前课程</b><span className="end" /><small>{busy ? '处理中…' : '支持 PDF / PPTX / DOCX / MD / TXT / CSV'}</small></div>
+      <div className="roleseg">{Object.entries(ROLE_LABEL).map(([key, label]) => (
+        <button key={key} className={role === key ? 'active' : ''} onClick={() => setRole(key)}>{label}</button>))}</div>
+      <label className={'drop small ' + (drag ? 'active' : '')}
+        onDragOver={(event) => { event.preventDefault(); setDrag(true) }}
+        onDragLeave={() => setDrag(false)}
+        onDrop={(event) => { event.preventDefault(); setDrag(false); void upload(event.dataTransfer.files[0]) }}>
+        <UploadCloud />
+        <b>拖入资料，或点击选择文件</b>
+        <small>旧 .ppt / .doc 请另存为 .pptx / .docx；单文件 ≤ 50MB</small>
+        <input type="file" hidden accept=".pdf,.pptx,.docx,.md,.txt,.csv" onChange={(event) => void upload(event.target.files?.[0])} />
+      </label>
+      {job && (
+        <div className="jobbar">
+          <span>{STAGE_LABEL[job.stage] || job.stage}</span>
+          <div className="track"><i style={{ width: job.progress_pct + '%' }} /></div>
+          <small>{job.progress_pct}%</small>
+        </div>
+      )}
+      <div className="doclist">
+        {list.map((doc) => (
+          <div className="docrow" key={doc.id}>
+            <FileText />
+            <b>{doc.filename}</b>
+            <span className="tag">{doc.file_type}</span>
+            <span className="tag role">{ROLE_LABEL[doc.doc_role] || doc.doc_role}</span>
+            <small>{doc.page_count} 页</small>
+            {doc.is_scanned ? <AlertTriangle className="warnicon" /> : null}
+            <span className={'pill ' + (doc.status === 'ready' ? 'confirmed' : 'pending')}>{doc.status}</span>
+          </div>
+        ))}
+        {!list.length && <small className="muted">暂无关联资料，请上传 PDF/PPTX/DOCX/MD/TXT/CSV。</small>}
+      </div>
+    </section>
+  )
+}
+
 export function CourseDashboard({
   courses,
   open,
   toast,
   refresh,
+  cid,
 }: Props & { courses: Course[]; open: (id: number, page: number) => void }) {
   const [file, set] = useState<File>(),
     [name, title] = useState(''),
@@ -161,6 +242,7 @@ export function CourseDashboard({
           </form>
         )
       )}
+      <DocumentsSection cid={cid} toast={toast} />
       <div className="cards">
         {courses.map((course) => (
           <Card key={course.id} course={course} open={open} />
@@ -251,64 +333,47 @@ export function Memory(props: Props) {
   )
 }
 export function Report({ toast }: Props) {
-  const [data, set] = useState<Record<
-      string,
-      { total: number; accuracy: number; hit1: number | null }
-    > | null>(),
-    [error, warn] = useState(false)
-  function load() {
-    warn(false)
-    api('benchmark')
-      .then(set)
-      .catch(() => warn(true))
+  const [data, set] = useState<Evaluation | null>(null)
+  const [error, warn] = useState(false)
+  useEffect(() => { getEvaluation().then(set).catch(() => warn(true)) }, [])
+  const command = '.\\.venv\\Scripts\\python.exe -m backend.app.evaluation.benchmark --split dev'
+  const metrics: [string, string][] = [['hit_at_1', 'Hit@1'], ['hit_at_3', 'Hit@3'],
+    ['disambiguation_rate', '消歧率'], ['abstention_rate', '拒答率'],
+    ['false_link_rate', '错误关联率'], ['avg_latency_ms', '平均耗时']]
+  function width(key: string, value: number | null) {
+    const v = Number(value ?? 0)
+    return Math.min(100, key === 'avg_latency_ms' ? v * 0.02 : v * 100) + '%'
   }
-  useEffect(load, [])
-  const command =
-    '.\\.venv\\Scripts\\python.exe -m backend.app.evaluation.benchmark data/datasets/dev.json'
+  function text(key: string, value: number | null) {
+    if (value == null) return '—'
+    return key === 'avg_latency_ms' ? Number(value).toFixed(0) + ' ms' : (Number(value) * 100).toFixed(1) + '%'
+  }
   return (
     <main className="page">
-      <small>BENCHMARK　/　最近一次本机评测</small>
+      <small>BENCHMARK　/　消融看板</small>
       <h1>评测报告</h1>
-      <section className="card">
-        {error ? (
-          <button onClick={load}>加载失败，重试</button>
-        ) : data === undefined ? (
-          <Waiting />
-        ) : !data ? (
-          <Empty title="尚未生成评测报告">请在项目根目录运行下方命令</Empty>
-        ) : (
-          Object.entries(data).map(([method, row]) => (
-            <div key={method}>
-              <h3>
-                {method} · {row.total} 条
-              </h3>
-              {Object.entries({
-                状态准确率: row.accuracy,
-                '页码 Hit@1': row.hit1,
-              }).map(([label, value]) => (
-                <div key={label} className="score report">
-                  {label}
-                  <meter value={value ?? 0} />
-                  {value == null ? '—' : (value * 100).toFixed(1) + '%'}
-                </div>
-              ))}
-            </div>
-          ))
-        )}
-      </section>
-      <p>结果仅代表对应样本，示例数据不能用于泛化结论。</p>
-      <code>{command}</code>
-      <button
-        onClick={() =>
-          navigator.clipboard
-            .writeText(command)
-            .then(() => toast('命令已复制'))
-            .catch(() => toast('请手动复制命令'))
-        }
-      >
-        <Copy />
-        复制命令
-      </button>
+      {error ? <button onClick={() => location.reload()}>加载失败，重试</button>
+        : !data ? <Waiting />
+        : !data.available ? (<>
+            <section className="card"><Empty title="尚未生成评测报告">请在项目根目录运行下方命令后再刷新</Empty></section>
+            <code>{command}</code>
+            <button onClick={() => navigator.clipboard.writeText(command).then(() => toast('命令已复制')).catch(() => toast('请手动复制命令'))}><Copy />复制命令</button>
+          </>)
+        : (<section className="card report-bars">
+            {Object.entries(data.variants || {}).map(([variant, row]) => (
+              <div className={'variant ' + (variant === 'knowanchor_full' ? 'full' : '')} key={variant}>
+                <h4>{variant}</h4>
+                {metrics.map(([key, label]) => (
+                  <div className="bar" key={key}>
+                    <span>{label}</span>
+                    <div className="track"><i style={{ width: width(key, row[key]) }} /></div>
+                    <small>{text(key, row[key])}</small>
+                  </div>
+                ))}
+              </div>
+            ))}
+            <footer>split：{data.split || '—'}　{data.note || ''}</footer>
+          </section>)}
     </main>
   )
 }

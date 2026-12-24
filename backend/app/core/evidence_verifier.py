@@ -176,4 +176,7 @@ def verify(text,context,items,remote,remote_error=False):
         reason=reason,candidates=items,mode=mode,ui_status=status,selected_candidate_index=index,
         canonical_concept=concept,semantic_relation=relation,evidence_source=source,
         confidence_level={"confirmed":"high","pending":"medium","unmatched":"low"}[status],
-        reranked=reranked).model_dump()
+        reranked=reranked,
+        confusable_concepts=(top.get("confusable_concepts",[]) if items else []),
+        doc_role=(top.get("doc_role","") if items else ""),
+        source_label=(top.get("source_label","") if items else "")).model_dump()

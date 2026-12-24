@@ -45,6 +45,31 @@ def init():
         CREATE TABLE IF NOT EXISTS chunk_vectors(
           course_id INTEGER,chunk_id TEXT,model_name TEXT,vector_blob BLOB,
           PRIMARY KEY(course_id,chunk_id,model_name));
+        CREATE TABLE IF NOT EXISTS documents(id INTEGER PRIMARY KEY,course_id INTEGER,filename TEXT,
+          sha256 TEXT,file_type TEXT,doc_role TEXT,storage_path TEXT,preview_pdf_path TEXT,
+          page_count INTEGER,is_scanned INTEGER,status TEXT,meta_json TEXT,created_at TEXT);
+        CREATE TABLE IF NOT EXISTS doc_chunks(id INTEGER PRIMARY KEY,course_id INTEGER,doc_id INTEGER,
+          doc_role TEXT,page_or_slide TEXT,heading_path TEXT,text TEXT,normalized_text TEXT,
+          speaker_notes TEXT,bboxes_json TEXT,parent_text TEXT,tokens_json TEXT);
+        CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY,course_id INTEGER,doc_id INTEGER,
+          job_type TEXT,stage TEXT,progress_pct INTEGER,status TEXT,error TEXT,
+          created_at TEXT,updated_at TEXT);
+        CREATE TABLE IF NOT EXISTS concept_nodes(id INTEGER PRIMARY KEY,course_id INTEGER,
+          canonical_name TEXT,zh_name TEXT,doc_id INTEGER,page_or_slide TEXT,chunk_id TEXT,
+          mention_count INTEGER DEFAULT 0,confirmed_count INTEGER DEFAULT 0,
+          confused_count INTEGER DEFAULT 0,source TEXT);
+        CREATE TABLE IF NOT EXISTS concept_edges(id INTEGER PRIMARY KEY,course_id INTEGER,
+          source_node_id INTEGER,target_node_id INTEGER,edge_type TEXT,reason TEXT,
+          weight REAL DEFAULT 1,source TEXT);
+        CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY,course_id INTEGER,title TEXT,
+          started_at TEXT,ended_at TEXT,status TEXT,summary_json TEXT);
+        CREATE TABLE IF NOT EXISTS confusion_items(id INTEGER PRIMARY KEY,course_id INTEGER,
+          session_id INTEGER,utterance_id TEXT,created_at TEXT,context_snapshot_json TEXT,
+          board_media TEXT,audio_media TEXT,resolved_by_backfill INTEGER DEFAULT 0,
+          mastered INTEGER DEFAULT 0,note TEXT DEFAULT '');
+        CREATE TABLE IF NOT EXISTS compare_cache(course_id INTEGER,mode TEXT,text_hash TEXT,
+          doc_fingerprint TEXT,payload TEXT,created_at TEXT,
+          PRIMARY KEY(course_id,mode,text_hash,doc_fingerprint));
         """)
         known={row[1] for row in conn.execute("PRAGMA table_info(aliases)")}
         for name,kind in dict(context_hint="TEXT DEFAULT ''",hit_count="INTEGER DEFAULT 0",

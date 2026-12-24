@@ -46,3 +46,6 @@ def finalize(conn,course,item,backfills):
     for old,update in backfills:
         old.update(original=old["result"],result=update,revision=2)
         conn.execute("UPDATE events SET payload=? WHERE course=? AND id=?",(json.dumps(old),course,old["id"]))
+        # 后文回填收敛：同步标记关联疑问项已随下文补充解答
+        conn.execute("UPDATE confusion_items SET resolved_by_backfill=1 WHERE course_id=? AND utterance_id=?",
+                     (course,old["id"]))
