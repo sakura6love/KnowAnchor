@@ -40,29 +40,35 @@ export function Mobile(props:Props&{courses:Course[],open:(id:number,page?:numbe
  async function testConn(){
   const problem=serverProblem(server)
   if(problem){setTestMsg(problem);return}
-  setTestMsg('测试中…')
+  setServerBase(server);setServer(server.trim())        // 自动保存输入框当前值
+  const url=apiUrl('/api/health')
+  setTestMsg('测试中… '+url)
   try{
-   const r=await fetch(apiUrl('/api/health'))
-   if(!(r.headers.get('content-type')||'').includes('application/json'))throw new Error('返回非 JSON')
+   const r=await fetch(url)
+   if(!(r.headers.get('content-type')||'').includes('application/json'))throw new Error('HTTP '+r.status+' 非 JSON')
    const j=await r.json()
    setTestMsg('连接成功：'+j.mode+'（configured='+j.configured+'）')
-  }catch{
-   setTestMsg('无法连接到服务器：请确认 ① 地址为电脑局域网 IP 而非 0.0.0.0 ② 手机浏览器能打开该地址/api/health ③ 电脑防火墙放行 8765 端口')
+  }catch(err){
+   const e=err as Error
+   setTestMsg(`请求失败：${url}（${e.name}: ${e.message}）`)
   }
  }
  async function checkUpdate(){
   const problem=serverProblem(server)
   if(problem){setCheckMsg(problem);return}
-  setCheckMsg('检查中…');setUpdate(null)
+  setServerBase(server);setServer(server.trim())
+  const url=apiUrl('/api/app/version')
+  setCheckMsg('检查中… '+url);setUpdate(null)
   try{
-   const r=await fetch(apiUrl('/api/app/version'))
-   if(!(r.headers.get('content-type')||'').includes('application/json'))throw new Error('非 JSON')
+   const r=await fetch(url)
+   if(!(r.headers.get('content-type')||'').includes('application/json'))throw new Error('HTTP '+r.status+' 非 JSON')
    const j:Update=await r.json()
    if(!j.available){setCheckMsg('暂无发布包');return}
    if(Number(j.version_code)>Number(version.code)){setUpdate(j);setCheckMsg('发现新版本')}
    else setCheckMsg('当前已是最新版本')
-  }catch{
-   setCheckMsg('检查失败：请确认服务器地址可访问、后端已启动且 /api/app/version 返回 JSON')
+  }catch(err){
+   const e=err as Error
+   setCheckMsg(`请求失败：${url}（${e.name}: ${e.message}）`)
   }
  }
  async function retryQueue(){try{await flush();setQueueCount((await list()).length);props.toast('已尝试补传')}catch(err){props.toast(String((err as Error).message||err))}}

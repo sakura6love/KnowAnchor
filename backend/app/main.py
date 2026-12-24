@@ -34,6 +34,27 @@ app=FastAPI(title="知锚",lifespan=lifespan)
 # 允许 Capacitor WebView（https://localhost / http://localhost）及局域网调试访问；生产建议配合 HTTPS。
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"], allow_credentials=False)
 
+@app.middleware("http")
+async def allow_private_network(request, call_next):
+    """解决新版 Android Chrome WebView 的 Private Network Access 拦截：
+    对携带 Access-Control-Request-Private-Network 的 OPTIONS 预检直接返回 204 并附完整 CORS 头，
+    其余响应也补 Access-Control-Allow-Private-Network。"""
+    if request.method == "OPTIONS" and request.headers.get("access-control-request-private-network"):
+        from starlette.responses import Response
+        origin = request.headers.get("origin", "*")
+        requested_headers = request.headers.get("access-control-request-headers", "*")
+        return Response(status_code=204, headers={
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+            "Access-Control-Allow-Headers": requested_headers,
+            "Access-Control-Allow-Private-Network": "true",
+            "Access-Control-Max-Age": "600",
+            "Vary": "Origin",
+        })
+    response = await call_next(request)
+    response.headers["Access-Control-Allow-Private-Network"] = "true"
+    return response
+
 RELEASES=config.ROOT/"data"/"releases"
 
 @app.get("/api/app/version")
