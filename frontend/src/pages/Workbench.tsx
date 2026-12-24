@@ -29,8 +29,8 @@ function Wave({ url, signal }: { url: string; signal: number }) {
     const wave = WaveSurfer.create({
       container: container.current!,
       height: 34,
-      waveColor: '#a7bce6',
-      progressColor: '#2563eb',
+      waveColor: '#C7D2CE',
+      progressColor: '#0F6B60',
       barWidth: 2,
       barGap: 2,
     })
@@ -46,14 +46,16 @@ function Wave({ url, signal }: { url: string; signal: number }) {
   }, [signal])
   return (
     <div className="audio">
-      <button
-        title="播放与暂停"
-        onClick={() => void player.current?.playPause().catch(() => fail(true))}
-      >
-        {playing ? <Pause /> : <Play />}
-      </button>
+      {!error && (
+        <button
+          title="播放与暂停"
+          onClick={() => void player.current?.playPause().catch(() => fail(true))}
+        >
+          {playing ? <Pause /> : <Play />}
+        </button>
+      )}
       <div ref={container} />
-      {error && <small>无法播放</small>}
+      {error && <small className="audio-note">纯文本记录 · 暂无绑定原声</small>}
     </div>
   )
 }
@@ -336,7 +338,22 @@ export function Workbench(props: Props & { demo: string[] }) {
             {row ? (
               <article key={row.id + ':' + row.revision}>
                 <Badge row={row} />
-                <h1>{concept(row) || row.text}</h1>
+                {(() => {
+                  const label = concept(row)
+                  const status = row.result?.status
+                  const candidate = row.result?.candidates?.[0]?.concept
+                  if (label) return <h1>{label}</h1>
+                  if (status === 'pending' || status === 'unmatched') {
+                    return (
+                      <>
+                        <h1>{status === 'unmatched' ? '暂无对应概念' : '待确认概念'}</h1>
+                        {candidate && <p className="evidence-sub">候选概念：{candidate}</p>}
+                        {row.text && <p className="evidence-sub">{row.text}</p>}
+                      </>
+                    )
+                  }
+                  return <h1>{row.text}</h1>
+                })()}
                 {result?.reranked && <span className="tag reranked">语义重排确认</span>}
                 {row.id === busy ? (
                   <Waiting title="正在核验教材" />

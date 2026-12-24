@@ -216,10 +216,10 @@ export function Reader({
               key={focus}
               ref={mark}
               style={{
-                left: left * 100 + '%',
-                top: top * 100 + '%',
-                width: w * 100 + '%',
-                height: h * 100 + '%',
+                left: (left * 100 - 0.4) + '%',
+                top: (top * 100 - 0.15) + '%',
+                width: (w * 100 + 1.0) + '%',
+                height: (h * 100 + 0.3) + '%',
               }}
             />
           )}

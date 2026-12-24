@@ -97,17 +97,25 @@ function App(){
  const pages=[<Workbench {...props} demo={demo} key={'w'+cid}/>,<MobileCapture {...props} key={'m'+cid}/>,
   <CourseDashboard {...props} courses={courses} open={open}/>,<Memory {...props}/>,<Report {...props}/>]
  return <>
-  <header><strong><Anchor/>知锚 <span>KnowAnchor</span></strong>
-   <nav>{TABS.map((item,index)=>{const Icon=item.icon;return <button key={item.label} className={tab===index?'on':''} onClick={()=>go(index)}><Icon/>{item.label}</button>})}</nav>
-   <button className={'statuspill '+(status.mode||'').toLowerCase()} title={tip} aria-label="运行状态" onClick={()=>showDetail(!detail)}><i/>{label}</button>
-  </header>
-  {detail&&<div className="statusdetail">运行模式：{status.mode||'—'}　{status.mode==='REMOTE_ERROR'?('最近错误：'+(status.last_error||'（无摘要）')):'最近无远程错误'}</div>}
-  <div className="toolbar">
-   <select aria-label="当前课程" value={cid} disabled={paused} onChange={(event)=>open(+event.target.value)}>{courses.map((course)=><option key={course.id} value={course.id}>{course.name}</option>)}</select>
-   <span className="push"/><small>{busy?'同步中':queue.length?queue.length+' 条离线草稿':(!online?'离线':paused?'已暂停':'本地存储')}</small>
-   <button onClick={()=>pause(!paused)}>{paused?<Wifi/>:<WifiOff/>}{paused?'恢复同步':'模拟断网'}</button>
+  <div className="app">
+   <aside className="rail">
+    <div className="brand" title="知锚 KnowAnchor"><Anchor/></div>
+    <nav className="railnav">{TABS.map((item,index)=>{const Icon=item.icon
+      return <button key={item.label} title={item.label} aria-label={item.label} className={tab===index?'on':''} onClick={()=>go(index)}><Icon/><span>{item.label}</span></button>})}</nav>
+    <div className="railfoot"><button title={paused?'恢复同步':'模拟断网'} aria-label="网络开关" onClick={()=>pause(!paused)}>{paused?<Wifi/>:<WifiOff/>}</button></div>
+   </aside>
+   <div className="main">
+    <header className="topbar">
+     <div className="crumb"><span className="dot"/>{name} · {TABS[tab].label}</div>
+     <span className="spacer"/>
+     <small className="syncstate">{busy?'同步中':queue.length?queue.length+' 待传':(!online?'离线':paused?'已暂停':'')}</small>
+     <select className="coursesel" aria-label="当前课程" value={cid} disabled={paused} onChange={(event)=>open(+event.target.value)}>{courses.map((course)=><option key={course.id} value={course.id}>{course.name}</option>)}</select>
+     <button className={'statuspill '+(status.mode||'').toLowerCase()} title={tip} aria-label="运行状态" onClick={()=>showDetail(!detail)}><i/>{label}</button>
+    </header>
+    {detail&&<div className="statusdetail">运行模式：{status.mode||'—'}　{status.mode==='REMOTE_ERROR'?('最近错误：'+(status.last_error||'（无摘要）')):'最近无远程错误'}</div>}
+    <div className="content">{pages[tab]}</div>
+   </div>
   </div>
-  {pages[tab]}
   {toastMsg&&<div className="toast">{toastMsg}</div>}
  </>
 }

@@ -138,7 +138,7 @@ export function MobileCapture({
                 key={index}
                 style={{
                   height: 4 + level * 34 * (1 - Math.abs(index - 14) / 16),
-                  background: level > index / 28 ? '#2563eb' : undefined,
+                  background: level > index / 28 ? '#0F6B60' : undefined,
                 }}
               />
             ))}

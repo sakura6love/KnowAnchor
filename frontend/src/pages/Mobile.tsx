@@ -57,7 +57,7 @@ export function Mobile(props:Props&{courses:Course[],open:(id:number,page?:numbe
  async function retryQueue(){try{await flush();setQueueCount((await list()).length);props.toast('已尝试补传')}catch(err){props.toast(String((err as Error).message||err))}}
  return <div className={'mobile '+(native?'native':'preview')}>
   <div className="mbar">
-   <strong>知锚</strong><span className="push"/>
+   <strong style={{cursor:'pointer'}} onClick={()=>setShow('settings')}>{props.name}</strong><span className="push"/>
    {native&&<button onClick={shot}><CameraIcon/>拍板书</button>}
    <button onClick={()=>setShow('settings')}><SettingsIcon/>设置</button>
   </div>

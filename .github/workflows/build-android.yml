@@ -69,7 +69,7 @@ jobs:
       - name: Configure fixed signing (if secrets provided)
         if: ${{ env.ANDROID_KEYSTORE_BASE64 != '' }}
         run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d ' \t\r\n' | base64 -d > android/app/release.keystore
           {
             echo "storeFile=release.keystore"
             echo "storePassword=$ANDROID_KEYSTORE_PASS"
