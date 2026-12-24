@@ -84,8 +84,12 @@ function App(){
  }
  async function sendAudio(file:Blob){ // 与文本/照片同走 IndexedDB 队列，稳定 id 防重
   setSpeech(true)
-  try{await save(cid,'audio','课堂录音',file,Date.now(),{name:'clip.webm',mime:file.type});await sync()}
-  finally{setSpeech(false)}
+  try{
+   const type=file.type||'audio/webm'
+   const ext=type.includes('mp4')?'m4a':type.includes('ogg')?'ogg':type.includes('wav')?'wav':'webm'
+   await save(cid,'audio','课堂录音',file,Date.now(),{name:'clip-'+Date.now()+'.'+ext,mime:type})
+   await sync()
+  }finally{setSpeech(false)}
  }
  function open(id:number,page=1){void page;set(id);update({events:[],chapters:[],aliases:[],tree:[]});go(0)}
  const name=courses.find((course)=>course.id===cid)?.name||'示例课程'
