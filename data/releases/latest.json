@@ -1,0 +1,7 @@
+{
+  "version_code": 0,
+  "version_name": "0.0.0",
+  "changelog": "暂无发布包：将构建产物放在 data/releases/ 并将 apk_file 填此文件名后生效。",
+  "apk_file": "",
+  "force_update": false
+}

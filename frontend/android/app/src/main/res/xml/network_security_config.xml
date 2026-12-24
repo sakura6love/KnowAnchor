@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  调试期允许明文 HTTP，便于 Capacitor WebView 访问局域网后端（如 http://192.168.x.x:8765）。
+  生产环境请将后端切换为 HTTPS，并把 cleartextTrafficPermitted 置为 false / 移除本文件。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

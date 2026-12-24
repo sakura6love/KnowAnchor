@@ -1,0 +1,122 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/build-android.yml'
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Secrets 通过 env 注入，仅在签名步骤使用，绝不打印到日志。
+env:
+  ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+  ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+  ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+  ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK tools
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK (API 34 + project compileSdk)
+        run: |
+          SDK=$(grep -oE 'compileSdkVersion *= *[0-9]+' android/variables.gradle | grep -oE '[0-9]+' | head -1)
+          echo "project compileSdk=$SDK"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" >/dev/null 2>&1 || true
+          sdkmanager "platforms;android-$SDK" "build-tools;$SDK.0.0" >/dev/null 2>&1 || true
+
+      - name: npm ci
+        run: npm ci
+
+      - name: Build web (tsc + vite)
+        run: npm run build
+
+      - name: Capacitor sync android
+        run: npx cap sync android
+
+      - name: Configure fixed signing (if secrets provided)
+        if: ${{ env.ANDROID_KEYSTORE_BASE64 != '' }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
+          {
+            echo "storeFile=release.keystore"
+            echo "storePassword=$ANDROID_KEYSTORE_PASS"
+            echo "keyAlias=$ANDROID_KEY_ALIAS"
+            echo "keyPassword=$ANDROID_KEY_PASS"
+          } > android/keystore.properties
+          echo "已启用固定签名（release keystore）"
+
+      - name: Warn when using debug signing
+        if: ${{ env.ANDROID_KEYSTORE_BASE64 == '' }}
+        run: echo "::warning::未配置固定签名，使用 debug 签名；覆盖更新前需先卸载旧包"
+
+      - name: Gradle assembleRelease (versionCode = run_number)
+        working-directory: frontend/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon \
+            -PversionCode=${{ github.run_number }} \
+            -PversionName=1.0.${{ github.run_number }}
+
+      - name: Collect APK + latest.json
+        run: |
+          mkdir -p release
+          APK=$(ls android/app/build/outputs/apk/release/*.apk | head -n1)
+          OUT="knowanchor-v1.0.${{ github.run_number }}.apk"
+          cp "$APK" "release/$OUT"
+          {
+            echo "{"
+            echo "  \"version_code\": ${{ github.run_number }},"
+            echo "  \"version_name\": \"1.0.${{ github.run_number }}\","
+            echo "  \"changelog\": \"GitHub Actions build #${{ github.run_number }} from ${{ github.sha }}\","
+            echo "  \"apk_file\": \"$OUT\","
+            echo "  \"force_update\": false"
+            echo "}"
+          } > release/latest.json
+          ls -l release
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: knowanchor-apk-${{ github.run_number }}
+          path: |
+            frontend/release/*.apk
+            frontend/release/latest.json
+
+      - name: Create GitHub Release (tag or manual)
+        if: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          files: frontend/release/*.apk
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v1.0.{0}', github.run_number) }}
+          name: KnowAnchor ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v1.0.{0}', github.run_number) }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

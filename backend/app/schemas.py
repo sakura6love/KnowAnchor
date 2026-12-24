@@ -1,0 +1,36 @@
+from typing import Literal
+from pydantic import BaseModel, Field
+
+# 客户端只上传事实，锚点与证据状态均由服务端计算。
+class Event(BaseModel):
+    id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    kind: Literal["text","question","audio","photo"]
+    text: str = Field(default="", max_length=2000)
+    time: int = Field(ge=0, le=9999999999999)
+    session: str = Field(default="default",max_length=80)
+
+class Alias(BaseModel):
+    phrase: str = Field(min_length=2,max_length=64)
+    term: str = Field(min_length=2,max_length=100)
+    context_hint: str = Field(default="",max_length=300)
+    chapter: str
+
+class Result(BaseModel):
+    status: Literal["confirmed","pending","unmatched"]
+    relation: str
+    sources: list[str]
+    reason: str
+    candidates: list[dict]
+    # 运行模式四态：本地回退 / 已配置未调用 / 最近调用成功 / 最近调用失败降级。
+    mode: Literal["LOCAL_FALLBACK","REMOTE_READY","REMOTE_AI","REMOTE_ERROR"]
+    semantic_relation: str
+    evidence_source: str
+    confidence_level: str
+    ui_status: str
+    selected_candidate_index: int
+    canonical_concept: str
+    reranked: bool=False
+    chapter_jump: bool=False
+    chapter_prior: dict={}
+    backfill_update: dict | None=None
+    backfill: str = ""

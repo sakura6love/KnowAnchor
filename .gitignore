@@ -1,0 +1,44 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Node / Web build
+node_modules/
+dist/
+frontend/dist/
+
+# Runtime data & secrets
+data/runtime/
+.env
+.anonymity_banned.txt
+reports/
+*.db
+*.sqlite
+
+# Android build outputs / generated web assets (由 cap sync 生成，不入库)
+frontend/android/app/build/
+frontend/android/build/
+frontend/android/.gradle/
+frontend/android/app/src/main/assets/public/
+
+# Release binaries (large) —— 仅保留 latest.json
+*.apk
+*.aab
+data/releases/*.apk
+
+# Android signing / local machine config
+*.jks
+*.keystore
+keystore.properties
+frontend/android/keystore.properties
+frontend/android/local.properties
+local.properties
+
+# Logs / OS / IDE
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.iml
