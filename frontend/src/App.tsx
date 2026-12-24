@@ -9,6 +9,7 @@ import {Mobile} from './pages/Mobile'
 import {CourseDashboard,Memory,Report} from './pages/CourseDashboard'
 import {api,type Course,type State,type Entry} from './lib/api'
 import {save,flush,list} from './lib/offlineQueue'
+import {isNative,getServerBase} from './lib/platform'
 import './style.css'
 
 const MODE_TEXT:Record<string,string>={
@@ -55,6 +56,8 @@ function App(){
  async function sync(){
   const rows=await list()
   drafts(toEntries(rows as {id:string,time:number,kind:string,text:string,session:string}[]))
+  // 原生 App 未配置服务器地址时，绝不发起 /api 请求（否则会命中本地 index.html 返回 HTML）。
+  if(isNative()&&!getServerBase()){statusSet({mode:'',last_error:''});toast('请先点右上角「设置」填写服务器地址并测试连接');return}
   if(lock.current||paused||!online)return
   lock.current=true
   try{
@@ -87,7 +90,7 @@ function App(){
  const props={cid,name,state,refresh,send,queue,busy,paused,pause,online,toast,asr,transcribing:speech,sendAudio}
 
  if(showMobile){
-  return <><Mobile {...props} courses={courses} open={open}/>{toastMsg&&<div className="toast">{toastMsg}</div>}</>
+  return <><Mobile {...props} courses={courses} open={open}/>{toastMsg&&<div className="toast mobile-toast">{toastMsg}</div>}</>
  }
  const label=MODE_TEXT[status.mode]||'连接中'
  const tip=status.mode==='REMOTE_ERROR'?(status.last_error||'远程调用异常，已降级本地'):label

@@ -13,6 +13,7 @@ type Update={version_code:number,version_name:string,changelog:string,apk_url:st
 
 export function Mobile(props:Props&{courses:Course[],open:(id:number,page?:number)=>void}){
  const native=Capacitor.isNativePlatform()
+ const noServer=native&&!getServerBase()
  const [show,setShow]=useState('')
  const [server,setServer]=useState(getServerBase())
  const [testMsg,setTestMsg]=useState('')
@@ -22,6 +23,7 @@ export function Mobile(props:Props&{courses:Course[],open:(id:number,page?:numbe
  const [queueCount,setQueueCount]=useState(0)
  useEffect(()=>{void CapApp.getInfo().then((i)=>setVersion({name:i.version,code:i.build})).catch(()=>{})},[])
  useEffect(()=>{if(show)void list().then((rows)=>setQueueCount(rows.length)).catch(()=>{})},[show])
+ useEffect(()=>{if(noServer)setShow('settings')},[noServer])
  async function shot(){
   try{
    const photo=await Camera.getPhoto({resultType:CameraResultType.Uri,source:CameraSource.Camera,quality:70})
@@ -31,14 +33,22 @@ export function Mobile(props:Props&{courses:Course[],open:(id:number,page?:numbe
   }catch(err){props.toast('拍照失败：'+String((err as Error).message||err))}
  }
  async function testConn(){
+  if(noServer){setTestMsg('请先填写服务器地址并保存');return}
   setTestMsg('测试中…')
-  try{const r=await fetch(getServerBase()+'/api/health');const j=await r.json();setTestMsg('连接成功：'+j.mode+'（configured='+j.configured+'）')}
-  catch(err){setTestMsg('连接失败：'+String((err as Error).message||err))}
+  try{
+   const r=await fetch(apiUrl('/api/health'))
+   if(!(r.headers.get('content-type')||'').includes('application/json'))throw new Error('服务器地址不正确或后端未返回 JSON（HTTP '+r.status+'）')
+   const j=await r.json()
+   setTestMsg('连接成功：'+j.mode+'（configured='+j.configured+'）')
+  }catch(err){setTestMsg('连接失败：'+String((err as Error).message||err))}
  }
  async function checkUpdate(){
+  if(noServer){setCheckMsg('请先填写服务器地址并保存');return}
   setCheckMsg('检查中…');setUpdate(null)
   try{
-   const r=await fetch(apiUrl('/api/app/version'));const j:Update=await r.json()
+   const r=await fetch(apiUrl('/api/app/version'))
+   if(!(r.headers.get('content-type')||'').includes('application/json'))throw new Error('服务器地址不正确或后端未返回 JSON（HTTP '+r.status+'）')
+   const j:Update=await r.json()
    if(!j.available){setCheckMsg('暂无发布包');return}
    if(Number(j.version_code)>Number(version.code)){setUpdate(j);setCheckMsg('发现新版本')}
    else setCheckMsg('当前已是最新版本')
@@ -51,6 +61,7 @@ export function Mobile(props:Props&{courses:Course[],open:(id:number,page?:numbe
    {native&&<button onClick={shot}><CameraIcon/>拍板书</button>}
    <button onClick={()=>setShow('settings')}><SettingsIcon/>设置</button>
   </div>
+  {noServer&&<div className="mnotice">请先点右上角「设置」填写服务器地址并测试连接</div>}
   <MobileCapture {...props}/>
   {show&&<div className="mdrawer">
    <div className="line"><b>设置</b><span className="push"/><button aria-label="关闭" onClick={()=>setShow('')}><X/></button></div>

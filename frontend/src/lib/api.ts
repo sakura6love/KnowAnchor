@@ -56,10 +56,15 @@ export async function api(path:string,body?:FormData|Record<string,unknown>,meth
  if(body instanceof FormData) payload=body
  else if(body){payload=JSON.stringify(body);headers={'Content-Type':'application/json'}}
  const res=await fetch(apiUrl('/api/'+path),{method,body:payload,headers})
+ const type=res.headers.get('content-type')||''
  if(!res.ok){
-  let message='请求失败'
-  try{message=(await res.json()).detail||message}catch{/* ignore */}
+  let message='请求失败（HTTP '+res.status+'）'
+  if(type.includes('application/json')){try{message=(await res.json()).detail||message}catch{/* ignore */}}
+  else message='服务器地址不正确或后端未返回 JSON（HTTP '+res.status+'）'
   throw new Error(message)
+ }
+ if(!type.includes('application/json')){
+  throw new Error('服务器地址不正确或后端未返回 JSON（HTTP '+res.status+'）')
  }
  return res.json()
 }

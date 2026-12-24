@@ -1014,3 +1014,7 @@ form input {
 .settings input{width:100%;margin-top:4px}
 .settings .note{font-size:12px;color:var(--muted)}
 .update{margin-top:10px;padding:12px;border:1px solid #cfe0ff;background:#f3f7ff;border-radius:10px;text-align:left}
+.toast.mobile-toast{bottom:calc(112px + env(safe-area-inset-bottom));top:auto}
+.mnotice{margin:8px 12px 0;padding:8px 10px;border-radius:8px;background:#fff5f3;color:#a63c28;font-size:12px}
+.mobile.native .phoneButtons{padding-bottom:calc(env(safe-area-inset-bottom) + 6px)}
+.mobile.native .stage{padding-bottom:env(safe-area-inset-bottom)}
