@@ -12,7 +12,7 @@ const config={
  appId:'com.knowanchor.app',
  appName:'知锚',
  webDir:'dist',
- server:{androidScheme:'http',hostname:'localhost'},
+ server:{androidScheme:'http',hostname:'localhost',cleartext:true},
  android:{allowMixedContent:true}
 } as CapacitorConfig
 

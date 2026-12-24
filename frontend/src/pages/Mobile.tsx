@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react'
 import {Download,RefreshCw,X,List} from 'lucide-react'
-import {Capacitor} from '@capacitor/core'
+import {Capacitor,CapacitorHttp} from '@capacitor/core'
 import {Camera,CameraResultType,CameraSource} from '@capacitor/camera'
 import {App as CapApp} from '@capacitor/app'
 import {MobileCapture} from './MobileCapture'
@@ -50,6 +50,20 @@ export function Mobile(props:Props&{courses:Course[],open:(id:number,page?:numbe
    setTestMsg('连接成功：'+j.mode+'（configured='+j.configured+'）')
   }catch(err){
    const e=err as Error
+   // 原生环境：WebView fetch 被明文/私有网络策略拦截时，用 CapacitorHttp 原生请求回退诊断
+   // （不开启全局 CapacitorHttp.enabled，避免破坏音频/照片 FormData 上传）
+   if(native && e.name==='TypeError' && /failed to fetch/i.test(e.message)){
+    try{
+     const res=await CapacitorHttp.get({url})
+     const data=typeof res.data==='string'?JSON.parse(res.data):res.data
+     setTestMsg(`WebView 被拦截，但原生 HTTP 已连通：${url}（HTTP ${res.status}, mode=${data?.mode}）→ 属 WebView 明文/私有网络策略拦截`)
+     return
+    }catch(nativeErr){
+     const ne=nativeErr as Error
+     setTestMsg(`原生 HTTP 也失败：${ne.name}: ${ne.message} → 请检查 INTERNET 权限 / 明文放行 / 热点路由`)
+     return
+    }
+   }
    setTestMsg(`请求失败：${url}（${e.name}: ${e.message}）`)
   }
  }
